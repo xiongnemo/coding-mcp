@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.py[cod]
+.web-key
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.log
+*.zip
+.DS_Store

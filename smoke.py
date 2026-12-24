@@ -1,0 +1,308 @@
+"""Real HTTP + MCP end-to-end smoke test, no external services."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import re
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from urllib import error, request
+
+HERE = Path(__file__).resolve().parent
+TOKEN = secrets.token_urlsafe(32)
+
+
+class Client:
+    def __init__(self, port, token=TOKEN, endpoint="/mcp"):
+        self.url = f"http://127.0.0.1:{port}{endpoint}"
+        self.token = token
+        self.version = "2025-03-26"
+
+    def http(self, raw, headers=None):
+        fields = {"Accept": "application/json, text/event-stream",
+                  "Content-Type": "application/json", "MCP-Protocol-Version": self.version}
+        if self.token:
+            fields["Authorization"] = "Bearer " + self.token
+        fields.update(headers or {})
+        with request.urlopen(request.Request(self.url, raw, fields), timeout=3) as res:
+            return res.read()
+
+    def rpc(self, method, params=None, *, notification=False):
+        envelope = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if not notification:
+            envelope["id"] = 1
+        raw = self.http(json.dumps(envelope).encode())
+        if notification:
+            return raw
+        msg = json.loads(raw)
+        if "error" in msg:
+            raise ValueError(msg["error"])
+        return msg["result"]
+
+    def initialize(self):
+        res = self.rpc("initialize", {"protocolVersion": self.version, "capabilities": {},
+                                      "clientInfo": {"name": "smoke", "version": "0.1"}})
+        self.version = res["protocolVersion"]
+        self.rpc("notifications/initialized", notification=True)
+        return res
+
+    def call(self, name, **args):
+        res = self.rpc("tools/call", {"name": name, "arguments": args})
+        if res.get("isError"):
+            raise ValueError(res)
+        if "structuredContent" in res:
+            return res["structuredContent"]
+        return json.loads(res["content"][0]["text"])
+
+
+class Smoke(unittest.TestCase):
+    def launch(self, *args, web_key=None):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        capture_dir = TemporaryDirectory(prefix="coding-mcp-smoke-")
+        self.addCleanup(capture_dir.cleanup)
+        capture = Path(capture_dir.name) / "startup.txt"
+        env = {**os.environ, "CODING_MCP_TOKEN": TOKEN}
+        env.pop("CODING_MCP_WEB_KEY", None)
+        if web_key and "--web-key-file" not in args:
+            env["CODING_MCP_WEB_KEY"] = web_key
+        with capture.open("wb") as log:
+            p = subprocess.Popen(
+                [sys.executable, str(HERE / "server.py"), "--port", str(port), *args],
+                env=env,
+                stdout=log, stderr=subprocess.DEVNULL,
+            )
+        self.addCleanup(self.stop, p)
+        if web_key:
+            c = Client(port, None, "/mcp/" + web_key)
+        else:
+            c = Client(port) if "--web-demo" not in args else None
+        for _ in range(100):
+            if p.poll() is not None:
+                self.fail(f"server exited {p.returncode}")
+            if c is None:
+                pattern = rf"^MCP URL: http://127\.0\.0\.1:{port}(/mcp/[A-Za-z0-9_-]{{43}})$"
+                match = re.search(pattern, capture.read_text(encoding="utf-8"), re.MULTILINE)
+                if match is None:
+                    time.sleep(0.05)
+                    continue
+                c = Client(port, None, match.group(1))
+            try:
+                c.initialize()
+                break
+            except error.URLError:
+                time.sleep(0.05)
+        else:
+            self.fail("server startup timed out")
+        c.trace_file = capture
+        return c, port, p
+
+    @staticmethod
+    def stop(p):
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+
+    def complete(self, c, jid, cursor=0):
+        chunks = []
+        for _ in range(120):
+            chunk = c.call("job_read", job_id=jid, cursor=cursor)
+            chunks.extend(e["text"] for e in chunk["entries"])
+            cursor = chunk["next_cursor"]
+            if chunk["status"] != "running" and not chunk["has_more"]:
+                return chunk, "".join(chunks)
+            time.sleep(0.05)
+        self.fail("job did not finish")
+
+    def test_web_fixture_has_no_shell_or_freeform_write(self):
+        c, port, _ = self.launch("--web-demo")
+        old_path = "/" + c.url.split("/", 3)[3]
+        for path in ("/mcp", "/mcp/" + "x" * 43, old_path + "/"):
+            with self.assertRaises(error.HTTPError) as ex:
+                Client(port, None, path).rpc("tools/list")
+            self.assertEqual(ex.exception.code, 404)
+        other, port2, _ = self.launch("--web-demo")
+        self.assertNotEqual(old_path, "/" + other.url.split("/", 3)[3])
+        with self.assertRaises(error.HTTPError) as ex:
+            Client(port2, None, old_path).rpc("tools/list")
+        self.assertEqual(ex.exception.code, 404)
+        with self.assertRaises(error.HTTPError):
+            c.http(b"{}", {"Origin": "https://unexpected.invalid"})
+        tools = {t["name"]: t for t in c.rpc("tools/list")["tools"]}
+        self.assertEqual(set(tools), {"workspace_info", "read_file", "edit_file",
+                                      "demo_test_start", "job_read", "job_cancel",
+                                      "workspace_files", "search_text", "workspace_diff"})
+        self.assertFalse(tools["edit_file"]["annotations"]["readOnlyHint"])
+        self.assertTrue(tools["read_file"]["annotations"]["readOnlyHint"])
+        with self.assertRaises(ValueError):
+            c.call("edit_file", path="test-state.txt", old_text="FAIL", new_text="anything")
+        with self.assertRaises(ValueError):
+            c.call("read_file", path="../server.py")
+        c.call("edit_file", path="test-state.txt", old_text="FAIL", new_text="PASS")
+        jid = c.call("demo_test_start", request_id="secret-path-test")["job_id"]
+        end, log = self.complete(c, jid)
+        self.assertEqual(end["exit_code"], 0)
+        self.assertIn("PASS", log)
+
+    def test_demo_project_fix(self):
+        c, _, _ = self.launch("--web-demo")
+        files = c.call("workspace_files", pattern="*.py")["files"]
+        self.assertEqual(files, ["src/answer.py"])
+        self.assertEqual(c.call("workspace_files", directory="tests")["files"],
+                         ["tests/expected.txt"])
+        matches = c.call("search_text", query="return 41", pattern="*.py")["matches"]
+        self.assertEqual((matches[0]["path"], matches[0]["line"]), ("src/answer.py", 2))
+        self.assertEqual(c.call("read_file", path="tests/expected.txt")["text"].strip(), "42")
+        self.assertFalse(c.call("workspace_diff", path="src/answer.py")["changed"])
+        failed = c.call("demo_test_start", request_id="code-before", profile="project")["job_id"]
+        end, _ = self.complete(c, failed)
+        self.assertEqual(end["exit_code"], 1)
+        with self.assertRaises(ValueError):
+            c.call("edit_file", path="src/answer.py", old_text="return 41", new_text="arbitrary")
+        c.call("edit_file", path="src/answer.py", old_text="return 41", new_text="return 42")
+        diff = c.call("workspace_diff", path="src/answer.py")
+        self.assertIn("-    return 41", diff["diff"])
+        self.assertIn("+    return 42", diff["diff"])
+        self.assertFalse(diff["truncated"])
+        jid = c.call("demo_test_start", request_id="code-after", profile="project")["job_id"]
+        end, log = self.complete(c, jid)
+        self.assertEqual(end["exit_code"], 0)
+        self.assertIn("PASS", log)
+        self.assertEqual(c.call("read_file", path="test-state.txt")["text"].strip(), "FAIL")
+
+    def test_fixed_key_file_environment_and_trace(self):
+        key = secrets.token_urlsafe(32)
+        d = TemporaryDirectory(prefix="coding-mcp-key-")
+        self.addCleanup(d.cleanup)
+        path = Path(d.name) / "key.txt"
+        path.write_bytes(b"\xef\xbb\xbf" + key.encode("ascii") + b"\r\n")
+        c, port, proc = self.launch("--web-demo", "--web-key-file", str(path), web_key=key)
+        result = c.call("read_file", path="test-state.txt")
+        self.assertEqual(result["text"].strip(), "FAIL")
+        # Authorization and Cookie must never appear in diagnostics.
+        header_secret = "never-log-this-header"
+        c.http(json.dumps({"jsonrpc": "2.0", "method": "ping", "id": 12}).encode(),
+               {"Authorization": "Bearer " + header_secret, "Cookie": header_secret})
+        with self.assertRaises(error.HTTPError) as ex:
+            Client(port, None).rpc("tools/list")
+        self.assertEqual(ex.exception.code, 404)
+        self.stop(proc)
+        raw = c.trace_file.read_text(encoding="utf-8")
+        self.assertNotIn(key, raw)
+        self.assertNotIn(header_secret, raw)
+        records = [json.loads(line.removeprefix("MCP_TRACE ")) for line in raw.splitlines()
+                   if line.startswith("MCP_TRACE ")]
+        trace = next(e["trace"] for e in records if e["event"] == "request_body"
+                     and (e.get("body") or {}).get("params", {}).get("name") == "read_file")
+        reply = next(e for e in records if e["trace"] == trace and e["event"] == "response")
+        self.assertEqual(reply["status"], 200)
+        self.assertTrue(reply["complete"])
+        self.assertIn("FAIL", json.dumps(reply["body"]))
+        self.assertTrue(any(e.get("status") == 404 for e in records))
+        # Start a new server with the same key via the other configuration method.
+        second, _, proc2 = self.launch("--web-demo", web_key=key)
+        self.assertEqual(second.call("workspace_info")["mode"], "demo")
+        self.stop(proc2)
+
+    def test_http_tool_workflow(self):
+        c, port, _ = self.launch("--demo")
+        with self.assertRaises(error.HTTPError) as ex:
+            Client(port, None).rpc("tools/list")
+        self.assertEqual(ex.exception.code, 401)
+        with self.assertRaises(error.HTTPError):
+            c.http(b"{}", {"Origin": "https://unexpected.invalid"})
+        self.assertEqual(c.call("read_file", path="test-state.txt")["text"].strip(), "FAIL")
+        failed = c.call("demo_test_start", request_id="failing-test")["job_id"]
+        end, log = self.complete(c, failed)
+        self.assertEqual(end["exit_code"], 1)
+        self.assertIn("FAIL", log)
+        c.call("edit_file", path="test-state.txt", old_text="FAIL", new_text="PASS")
+        self.assertEqual(c.call("demo_test_start", request_id="failing-test")["job_id"], failed)
+        # Concurrent retries must all get one job; launch must not wait for it.
+        start = time.monotonic()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            ids = list(pool.map(lambda _: c.call("demo_test_start", request_id="passing-test")["job_id"], range(4)))
+        self.assertLess(time.monotonic() - start, 2.5)
+        self.assertEqual(len(set(ids)), 1)
+        jid = ids[0]
+        for _ in range(40):
+            head = c.call("job_read", job_id=jid)
+            if head["entries"]:
+                break
+            time.sleep(0.05)
+        self.assertIn("start", "".join(e["text"] for e in head["entries"]))
+        self.assertEqual(head["status"], "running")
+        fresh = Client(port)
+        fresh.initialize()
+        end, tail = self.complete(fresh, jid, head["next_cursor"])
+        self.assertEqual(end["exit_code"], 0)
+        self.assertNotIn("start", tail)
+        self.assertIn("PASS", tail)
+        cancelled = fresh.call("demo_test_start", request_id="cancel-test")["job_id"]
+        fresh.call("job_cancel", job_id=cancelled)
+        end, _ = self.complete(fresh, cancelled)
+        self.assertEqual(end["status"], "cancelled")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "native mode refuses root")
+    def test_trusted_native_shell(self):
+        with TemporaryDirectory(prefix="native-é-") as d:
+            root = Path(d)
+            (root / "测试.txt").write_text("before\n", encoding="utf-8")
+            (root / ".env").write_text("NATIVE_SCAN_SENTINEL=yes", encoding="utf-8")
+            (root / "long.txt").write_bytes(b"x" * 65537)
+            if os.name != "nt":
+                (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
+            c, _, proc = self.launch("--trusted-local-shell", d)
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.6")
+            self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\n")
+            self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
+            self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")
+            self.assertFalse(c.call("workspace_diff", path="测试.txt")["tracked"])
+            c.call("edit_file", path="测试.txt", old_text="before", new_text="after")
+            self.assertEqual((root / "测试.txt").read_text(encoding="utf-8"), "after\n")
+            self.assertIn("+after", c.call("workspace_diff", path="测试.txt")["diff"])
+            created = c.call("create_file", path="new.py", text="print('hello')\n")
+            self.assertTrue(created["updated"])
+            with self.assertRaises(ValueError):
+                c.call("create_file", path="new.py", text="overwrite")
+            self.assertIn("+print('hello')", c.call("workspace_diff", path="new.py")["diff"])
+            c.call("edit_file", path="new.py", old_text="print('hello')", new_text="")
+            self.assertEqual(c.call("read_file", path="new.py")["text"], "\n")
+            c.call("create_file", path="empty.txt", text="")
+            self.assertEqual((root / "empty.txt").stat().st_size, 0)
+            for bad in ("../outside.txt", ".git/new.txt", "missing/child.txt"):
+                with self.assertRaises(ValueError):
+                    c.call("create_file", path=bad, text="x")
+            if os.name != "nt":
+                (root / "alias.txt").symlink_to(root / "测试.txt")
+                with self.assertRaises(ValueError):
+                    c.call("read_file", path="alias.txt")
+            command = "Write-Output TEST" if os.name == "nt" else "printf 'TEST\\n'"
+            jid = c.call("shell_start", command=command, request_id="native")["job_id"]
+            end, out = self.complete(c, jid)
+            self.assertEqual(end["exit_code"], 0)
+            self.assertIn("TEST", out)
+            with self.assertRaises(ValueError):
+                c.call("shell_start", command=command + " ", request_id="native")
+            for path in ("../outside", "C:/Windows/test.txt", "x.txt:stream", ".git/config"):
+                with self.assertRaises(ValueError):
+                    c.call("read_file", path=path)
+            slow = "Start-Sleep -Seconds 10" if os.name == "nt" else "sleep 10"
+            timed = c.call("shell_start", command=slow, request_id="timeout", timeout_s=1)["job_id"]
+            end, _ = self.complete(c, timed)
+            self.assertEqual(end["status"], "timed_out")
+            self.stop(proc)  # release cwd before Windows temp cleanup
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
