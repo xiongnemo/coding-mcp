@@ -56,11 +56,11 @@ Start with `workspace_info` to check the profile, connector version, and shell. 
 
 At startup the trusted-local profile discovers executable candidates and reports them in `workspace_info.shells` (IDs and descriptions); `workspace_info.default_shell` reports the default. No candidate is executed during discovery. The shell selector in both tools is limited to the discovered IDs, not an arbitrary executable path.
 
-- Windows: `pwsh`, `powershell`, `cmd`, and `git-bash` when installed. Git Bash is found via Git for Windows installation layouts rather than the Windows WSL `bash.exe` alias. Default preference is pwsh → Windows PowerShell → cmd → Git Bash.
-- Linux/macOS: `sh`, `bash`, `zsh`, `fish`, `dash`, `ksh`, `tcsh`, and `pwsh` when present. Default is `/bin/sh` where installed.
+- Windows: `pwsh`, `powershell`, `cmd`, `git-bash`, `nemosh`, and `ash` when installed. Git Bash is found via Git for Windows installation layouts rather than the Windows WSL `bash.exe` alias. Scoop Nemosh stable/nightly and BusyBox ash are resolved to their actual binaries (including custom Scoop roots), prioritizing the active known shim target without launching the shim. BusyBox is invoked with the explicit `ash -c` applet. Default preference is pwsh → Windows PowerShell → cmd → Git Bash → Nemosh → ash.
+- Linux/macOS: `sh`, `bash`, `zsh`, `fish`, `dash`, `ksh`, `tcsh`, `pwsh`, `ash`, and `nemosh` when present. Default is `/bin/sh` where installed.
 - Remote OAuth/container mode only advertises its actual `sh`; demo exposes no shell tools.
 
-Example: `shell_exec(command="printf hello", request_id="hello-01", shell="bash", timeout_s=30)` or `shell_exec(command="Get-Location", request_id="cwd-01", shell="pwsh")`. Omit shell to preserve the default. Use the selected shell's command syntax. Switching the effective shell requires a new request ID; retrying with explicit default and identical arguments does not run twice.
+Example: `shell_exec(command="printf hello", request_id="hello-01", shell="bash", timeout_s=30)` or `shell_exec(command="Get-Location", request_id="cwd-01", shell="pwsh")`. For Scoop shells use `shell="nemosh"` or `shell="ash"`, e.g. `shell_exec(command="printf hello", request_id="ash-01", shell="ash")`. Omit shell to preserve the default. Use the selected shell's command syntax. Switching the effective shell requires a new request ID; retrying with explicit default and identical arguments does not run twice.
 
 Shells are invoked non-interactively without login/user profile loading where supported; the native environment remains restricted to inherited essential variables, including normal Windows user/system directory paths (not credentials or PSModulePath) (system-wide shell startup configuration may still apply). PowerShell uses encoded command arguments to preserve quoting; cmd disables AutoRun. This is not an OS sandbox and does not expose native shells through the public quickstart.
 

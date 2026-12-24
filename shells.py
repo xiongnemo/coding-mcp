@@ -13,7 +13,7 @@ import shutil
 from typing import Literal
 
 ShellName = Literal["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "pwsh",
-                    "powershell", "cmd", "git-bash"]
+                    "powershell", "cmd", "git-bash", "nemosh", "ash"]
 
 
 @dataclass(frozen=True)
@@ -125,6 +125,60 @@ def discover_shells(windows=None, *, env=None, executable=None, registry_roots=N
                 git_candidates.extend((root / "bin" / "bash.exe", root / "usr" / "bin" / "bash.exe"))
         add("git-bash", git_candidates, "Git for Windows Bash (not WSL); non-interactive, no profiles.",
             ("--noprofile", "--norc", "-c"))
+
+        # Scoop's shim executables are launchers, not the actual shells.
+        # Discover their underlying installations (including custom roots on
+        # PATH), and keep the real process inside our Windows Job Object.
+        scoop_roots = [path.parent for path in paths if path.name.casefold() == "shims"]
+        for key in ("SCOOP", "SCOOP_GLOBAL"):
+            if env.get(key):
+                scoop_roots.append(Path(env[key]))
+        for key in ("USERPROFILE", "PROGRAMDATA", "ProgramData"):
+            if env.get(key):
+                scoop_roots.append(Path(env[key]) / "scoop")
+        scoop_roots = tuple(dict.fromkeys(root for root in scoop_roots if root.is_absolute()))
+
+        def scoop_paths(packages):
+            # A shim's target is only used to resolve priority within a
+            # known installation layout; never execute an arbitrary shim
+            # target or import its arguments from mutable metadata.
+            return tuple(root / "apps" / package / "current" / binary
+                         for root in scoop_roots for package, binary in packages)
+
+        def scoop_preferred(name, candidates):
+            for root in scoop_roots:
+                try:
+                    config = (root / "shims" / (name + ".shim")).read_text(encoding="utf-8-sig")
+                except (OSError, UnicodeError):
+                    continue
+                for line in config.splitlines():
+                    key, sep, value = line.partition("=")
+                    if sep and key.strip() == "path":
+                        target = Path(value.strip().strip('"'))
+                        if target in candidates:
+                            return (target, *(p for p in candidates if p != target))
+            return candidates
+
+        def direct_lookup(name):
+            return tuple(path / name for path in paths if path.name.casefold() != "shims")
+
+        nemosh_candidates = scoop_paths((("nemosh", "nemosh.exe"),
+                                        ("nemosh-nightly", "nemosh.exe")))
+        add("nemosh", (*scoop_preferred("nemosh", nemosh_candidates), *direct_lookup("nemosh.exe")),
+            "Nemosh POSIX-compatible shell; non-interactive, no profiles.",
+            ("--noprofile", "--norc", "-c"))
+
+        # Scoop's BusyBox package publishes ash.exe as a shim with the
+        # fixed applet argument "ash". Reconstruct that invocation on the
+        # real binary rather than forwarding the shim's argv.
+        ash_candidates = scoop_paths((("ash", "ash.exe"), ("busybox", "busybox.exe")))
+        for candidate in (*scoop_preferred("ash", ash_candidates), *direct_lookup("ash.exe")):
+            if candidate.is_absolute() and executable(candidate):
+                if candidate.name.casefold() == "busybox.exe":
+                    found["ash"] = Shell("ash", str(candidate), "BusyBox ash POSIX shell; non-interactive.", ("ash", "-c"))
+                else:
+                    found["ash"] = Shell("ash", str(candidate), "Almquist ash POSIX shell; non-interactive.", ("-c",))
+                break
     else:
         # Preserve existing /bin/sh default even if PATH contains another sh.
         add("sh", (Path("/bin/sh"), *lookup("sh")), "POSIX sh; non-interactive.", ("-c",))
@@ -136,6 +190,9 @@ def discover_shells(windows=None, *, env=None, executable=None, registry_roots=N
             ("ksh", "Korn shell; non-interactive.", ("-c",)),
             ("tcsh", "TENEX C shell; startup files disabled.", ("-f", "-c")),
             ("pwsh", "PowerShell (pwsh); non-interactive, no profile.", ()),
+            ("ash", "Almquist ash POSIX shell; non-interactive.", ("-c",)),
+            ("nemosh", "Nemosh POSIX-compatible shell; non-interactive, no profiles.",
+             ("--noprofile", "--norc", "-c")),
         ):
             extras = (Path("/opt/microsoft/powershell/7/pwsh"),) if name == "pwsh" else ()
             add(name, (*lookup(name), Path("/bin") / name, Path("/usr/bin") / name,

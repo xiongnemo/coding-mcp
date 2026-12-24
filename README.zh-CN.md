@@ -116,9 +116,9 @@ Job ID 与 HTTP 连接无关，服务进程重启后不恢复；日志保留最�
 
 ### 多 Shell 自动检测与选择
 
-- 本机模式启动时检查 PATH 和常见安装目录；不会为了检测而执行候选程序。Windows 支持 `pwsh`、`powershell`、`cmd`、`git-bash`；Git Bash 从 Git for Windows 的真实安装布局识别，不会把 WSL 的 `bash.exe` 当作 Git Bash。Linux/macOS 支持 `sh`、`bash`、`zsh`、`fish`、`dash`、`ksh`、`tcsh` 和 `pwsh`（检测到才展示）。
+- 本机模式启动时检查 PATH 和常见安装目录；不会为了检测而执行候选程序。Windows 支持 `pwsh`、`powershell`、`cmd`、`git-bash`、`nemosh`、`ash`；Git Bash 从 Git for Windows 的真实安装布局识别，不会把 WSL 的 `bash.exe` 当作 Git Bash。支持 Scoop 的 Nemosh 正式版/夜间版和 BusyBox ash，包括自定义 Scoop 安装根目录，直接调用真实二进制（BusyBox 使用 `ash -c`），保持原有 Shell 默认优先级。Linux/macOS 支持 `sh`、`bash`、`zsh`、`fish`、`dash`、`ksh`、`tcsh`、`pwsh`、`ash`、`nemosh`（检测到才展示）。
 - `workspace_info.shells` 返回可选 ID 与说明，`default_shell` 返回默认值。工具 schema 也只显示实际检测到的 ID，不允许任意可执行文件路径。
-- 两个 Shell 工具均可传 `shell="bash"` 或 `shell="pwsh"` 等参数，不传用默认值。示例：`shell_exec(command="Get-Location", request_id="pwd-01", shell="pwsh", timeout_s=30)`。同一个 request_id 的实际 Shell 不可改变。
+- 两个 Shell 工具均可传 `shell="bash"`、`shell="pwsh"`、`shell="nemosh"` 或 `shell="ash"` 等参数，不传用默认值。示例：`shell_exec(command="Get-Location", request_id="pwd-01", shell="pwsh", timeout_s=30)`。同一个 request_id 的实际 Shell 不可改变。
 - 非交互执行，尽量禁用用户 profile/config；系统级启动配置可能仍会生效。PowerShell 使用编码参数保留引号，cmd 禁用 AutoRun。本机 Windows 子进程保留系统及用户目录、TEMP 等正常路径变量，避免 PowerShell 5.1 初始化失败；仍不透传令牌或 PSModulePath。原生 Shell 仍有当前系统用户权限，不是 sandbox。OAuth 远程容器只展示自己的 Linux `sh`，不会展示宿主机 Shell；Demo 不提供任意 Shell。
 
 ### Shell 与 Job 的生命周期

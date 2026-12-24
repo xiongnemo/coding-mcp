@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10 (preview)
+
+- Detect Scoop-installed Nemosh (stable or nightly) and BusyBox ash on Windows, including custom Scoop roots; resolve known shim targets to direct binaries and preserve shell selection/timeout/cancellation semantics.
+- Discover named ash and Nemosh executables on POSIX when installed; no new remote-shell capability.
+
 ## 0.2.9 (preview)
 
 - Detect known installed native shells at server startup on Windows/Linux/macOS. Report shell descriptions/default in workspace_info; both shell tools have a constrained selector.

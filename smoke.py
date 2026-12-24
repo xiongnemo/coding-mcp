@@ -298,7 +298,7 @@ class Smoke(unittest.TestCase):
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
             c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "90")
-            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.9")
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.10")
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")
@@ -423,6 +423,25 @@ class Smoke(unittest.TestCase):
                                  (name, end["status"], end["exit_code"], end["elapsed_s"], len(output)))
                 self.assertEqual(end["exit_code"], 0, (name, end["status"], end["elapsed_s"], len(output)))
                 self.assertIn("quoted value", output, name)
+            for name in sorted(names & {"nemosh", "ash"}):
+                # Verify the actual POSIX argument grammar, separate streams,
+                # exit status, and job lifecycle for these newly supported shells.
+                page = c.call("shell_exec", command='printf "%s\\n" "a b"; printf ERR >&2; exit 7',
+                              request_id=name + "-streams", shell=name, wait_ms=0)
+                end, _ = self.complete(c, page["job_id"])
+                result = c.call("job_read", job_id=page["job_id"])
+                self.assertEqual(end["exit_code"], 7, name)
+                self.assertIn("a b", "".join(e["text"] for e in result["entries"] if e["stream"] == "stdout"))
+                self.assertIn("ERR", "".join(e["text"] for e in result["entries"] if e["stream"] == "stderr"))
+                timed = c.call("shell_start", command="sleep 10", request_id=name + "-timeout",
+                               shell=name, timeout_s=1)
+                end, _ = self.complete(c, timed["job_id"])
+                self.assertEqual(end["status"], "timed_out", name)
+                cancelled = c.call("shell_start", command="sleep 10", request_id=name + "-cancel",
+                                   shell=name)
+                c.call("job_cancel", job_id=cancelled["job_id"])
+                end, _ = self.complete(c, cancelled["job_id"])
+                self.assertEqual(end["status"], "cancelled", name)
             if "cmd" in names:
                 page = c.call("shell_exec", command='echo "OUT" & echo ERR 1>&2 & exit /b 7',
                               request_id="cmd-streams", shell="cmd", wait_ms=0)

@@ -45,12 +45,62 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(found["git-bash"].executable, str(custom / "usr" / "bin" / "bash.exe"))
             self.assertEqual(found["cmd"].invocation('echo "hi" & exit /b 0'), ["--cmd", str(cmd), 'echo "hi" & exit /b 0'])
 
+    def test_windows_scoop_direct_binaries_and_active_shim(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scoop = root / "custom scoop"
+            shims = scoop / "shims"
+            shims.mkdir(parents=True)
+            stable = scoop / "apps" / "nemosh" / "current" / "nemosh.exe"
+            nightly = scoop / "apps" / "nemosh-nightly" / "current" / "nemosh.exe"
+            busybox = scoop / "apps" / "busybox" / "current" / "busybox.exe"
+            standalone_ash = scoop / "apps" / "ash" / "current" / "ash.exe"
+            cmd = root / "Windows" / "System32" / "cmd.exe"
+            fake = {stable, nightly, busybox, standalone_ash, cmd, shims / "nemosh.exe", shims / "ash.exe"}
+            (shims / "nemosh.shim").write_text(f'path = "{nightly}"\n', encoding="utf-8")
+            (shims / "ash.shim").write_text(f'path = "{busybox}"\nargs = ash\n', encoding="utf-8")
+            env = {"PATH": str(shims), "SYSTEMROOT": str(root / "Windows")}
+            found, default = discover_shells(True, env=env, executable=fake.__contains__, registry_roots=())
+            self.assertEqual(default, "cmd")
+            self.assertEqual(found["nemosh"].invocation('printf "%s" hi'),
+                             [str(nightly), "--noprofile", "--norc", "-c", 'printf "%s" hi'])
+            self.assertEqual(found["ash"].invocation('printf "%s" hi'),
+                             [str(busybox), "ash", "-c", 'printf "%s" hi'])
+            fake.remove(nightly)
+            fake.remove(busybox)
+            found, _ = discover_shells(True, env=env, executable=fake.__contains__, registry_roots=())
+            self.assertEqual(found["nemosh"].executable, str(stable))
+            self.assertEqual(found["ash"].invocation("exit 7"), [str(standalone_ash), "-c", "exit 7"])
+            fake.remove(stable)
+            fake.remove(standalone_ash)
+            found, _ = discover_shells(True, env=env, executable=fake.__contains__, registry_roots=())
+            self.assertNotIn("nemosh", found)
+            self.assertNotIn("ash", found)
+
+    def test_windows_scoop_standard_locations_and_path_fallback(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile, global_root, path = root / "user", root / "global scoop", root / "bin"
+            nemosh = profile / "scoop" / "apps" / "nemosh-nightly" / "current" / "nemosh.exe"
+            busybox = global_root / "apps" / "busybox" / "current" / "busybox.exe"
+            fake = {nemosh, busybox, path / "nemosh.exe", path / "ash.exe"}
+            env = {"USERPROFILE": str(profile), "SCOOP_GLOBAL": str(global_root), "PATH": str(path)}
+            found, default = discover_shells(True, env=env, executable=fake.__contains__, registry_roots=())
+            self.assertEqual(default, "nemosh")
+            self.assertEqual(found["nemosh"].executable, str(nemosh))
+            self.assertEqual(found["ash"].flags, ("ash", "-c"))
+            fake.remove(nemosh)
+            fake.remove(busybox)
+            found, _ = discover_shells(True, env=env, executable=fake.__contains__, registry_roots=())
+            self.assertEqual(found["nemosh"].executable, str(path / "nemosh.exe"))
+            self.assertEqual(found["ash"].flags, ("-c",))
+
     @unittest.skipIf(os.name == "nt", "mock POSIX paths require POSIX Path semantics")
     def test_posix_default_and_path_preference(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             fake = {Path("/bin/sh"), root / "sh", root / "bash", root / "zsh", root / "fish",
-                    root / "pwsh", Path("/usr/bin/bash"), Path("/usr/bin/dash")}
+                    root / "pwsh", root / "ash", root / "nemosh", Path("/usr/bin/bash"), Path("/usr/bin/dash")}
             found, default = discover_shells(False, env={"PATH": os.pathsep.join((".", str(root)))},
                                              executable=fake.__contains__)
             self.assertEqual(default, "sh")
@@ -60,6 +110,8 @@ class ShellTests(unittest.TestCase):
                              ["--noprofile", "--norc", "-c", 'printf "%s" hello'])
             self.assertEqual(found["zsh"].flags, ("-f", "-c"))
             self.assertEqual(found["fish"].flags, ("--no-config", "-c"))
+            self.assertEqual(found["ash"].flags, ("-c",))
+            self.assertEqual(found["nemosh"].flags, ("--noprofile", "--norc", "-c"))
             self.assertIn("pwsh", found)
             self.assertNotIn("cmd", found)
 

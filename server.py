@@ -28,7 +28,7 @@ from remote import DockerRunner, OAuth, RemoteAuth
 from shells import discover_shells, REMOTE_SHELL as CONTAINER_SHELL
 from workspace import ANSWER, EXPECTED, FIXTURE, MARKER, SEARCH_MAX_FILES, diff_preview, file_matches, fixtures, project_files
 
-VERSION = "0.2.9"
+VERSION = "0.2.10"
 MAX_TEXT = 65536
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
