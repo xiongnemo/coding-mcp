@@ -85,7 +85,8 @@ class Smoke(unittest.TestCase):
             c = Client(port, None, "/mcp/" + web_key)
         else:
             c = Client(port) if "--web-demo" not in args else None
-        for _ in range(100):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
             if p.poll() is not None:
                 self.fail(f"server exited {p.returncode}")
             if c is None:
@@ -143,7 +144,8 @@ class Smoke(unittest.TestCase):
 
     def complete(self, c, jid, cursor=0):
         chunks = []
-        for _ in range(120):
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
             chunk = c.call("job_read", job_id=jid, cursor=cursor)
             chunks.extend(e["text"] for e in chunk["entries"])
             cursor = chunk["next_cursor"]
@@ -263,7 +265,8 @@ class Smoke(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 2.5)
         self.assertEqual(len(set(ids)), 1)
         jid = ids[0]
-        for _ in range(40):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
             head = c.call("job_read", job_id=jid)
             if head["entries"]:
                 break
