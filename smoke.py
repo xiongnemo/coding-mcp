@@ -142,11 +142,12 @@ class Smoke(unittest.TestCase):
             p.kill()
             p.wait()
 
-    def complete(self, c, jid, cursor=0):
+    def complete(self, c, jid, cursor=0, wait_limit_s=35):
         chunks = []
-        deadline = time.monotonic() + 35
+        deadline = time.monotonic() + wait_limit_s
         while time.monotonic() < deadline:
-            chunk = c.call("job_read", job_id=jid, cursor=cursor)
+            chunk = c.call("job_read", job_id=jid, cursor=cursor,
+                           wait_ms=500 if wait_limit_s > 35 else 0)
             chunks.extend(e["text"] for e in chunk["entries"])
             cursor = chunk["next_cursor"]
             if chunk["status"] != "running" and not chunk["has_more"]:
@@ -296,7 +297,7 @@ class Smoke(unittest.TestCase):
             (root / "long.txt").write_bytes(b"x" * 65537)
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
-            c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "30")
+            c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "90")
             self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.9")
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
@@ -342,9 +343,9 @@ class Smoke(unittest.TestCase):
             self.assertEqual(end["exit_code"], 0)
             self.assertIn("TEST", out)
             self.assertEqual(end["timeout_s"], 20)
-            self.assertEqual(c.call("workspace_info")["shell_max_timeout_s"], 30)
+            self.assertEqual(c.call("workspace_info")["shell_max_timeout_s"], 90)
             with self.assertRaises(ValueError):
-                c.call("shell_exec", command=command, request_id="invalid-timeout", timeout_s=31)
+                c.call("shell_exec", command=command, request_id="invalid-timeout", timeout_s=91)
             if os.name != "nt":
                 self.assertEqual(first["status"], "succeeded")
             with self.assertRaises(ValueError):
@@ -380,29 +381,47 @@ class Smoke(unittest.TestCase):
                     quote_command = 'echo "quoted value" & exit /b 0'
                 else:
                     quote_command = 'printf "%s\\n" "quoted value"'
+                # Shell cold-start costs can be substantial on Windows CI
+                # (especially Windows PowerShell 5.1). Test the actual shell
+                # with a separate bounded startup budget; do not change the
+                # server's default or the explicit timeout/cancel assertions.
+                probe_timeout = 90 if name == "powershell" else 60
                 started = c.call("shell_exec", command=quote_command, request_id="probe-" + name,
-                                 shell=name, wait_ms=1000)
-                end, output = self.complete(c, started["job_id"])
+                                 shell=name, timeout_s=probe_timeout, wait_ms=1000)
+                end, output = self.complete(c, started["job_id"], wait_limit_s=probe_timeout + 15)
+                self.assertEqual(end["timeout_s"], probe_timeout)
                 if os.name == "nt" and name in {"pwsh", "powershell"} and end["exit_code"] != 0:
-                    # Diagnostic only: do not rerun or relax the actual MCP
-                    # assertion. Compare direct startup with the same allowlist
-                    # to distinguish PowerShell startup from Job Object handling.
+                    # Diagnostic only: never retry or relax the actual MCP
+                    # assertion. Compare a fixed harmless command in a direct
+                    # process with sanitized and normal harness environments.
+                    # Do not log env values or arbitrary process output.
                     from server import child_environment
                     from shells import discover_shells
                     available, _ = discover_shells()
                     diagnostic_env = child_environment(root, native_shell=True)
-                    print("PowerShell native probe failed:", name, "job result:", repr(end),
-                          "environment keys:", sorted(diagnostic_env), file=sys.stderr)
-                    try:
-                        direct = subprocess.run(available[name].invocation(quote_command), cwd=root,
-                                                env=diagnostic_env, stdin=subprocess.DEVNULL,
-                                                capture_output=True, timeout=15, check=False)
-                        print("PowerShell direct sanitized startup:", direct.returncode,
-                              "stdout:", repr(direct.stdout[:1024]), "stderr:", repr(direct.stderr[:1024]),
-                              file=sys.stderr)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        print("PowerShell direct sanitized startup error:", type(exc).__name__, file=sys.stderr)
-                self.assertEqual(end["exit_code"], 0, (name, end, output))
+                    safe_status = {key: end.get(key) for key in
+                                   ("status", "exit_code", "elapsed_s", "timeout_s", "output_incomplete")}
+                    print("PowerShell native probe failed:", name, safe_status,
+                          "captured chars:", len(output), file=sys.stderr)
+                    for label, env in (("sanitized", diagnostic_env), ("normal", None)):
+                        started_at = time.monotonic()
+                        try:
+                            direct = subprocess.run(available[name].invocation(quote_command), cwd=root,
+                                                    env=env, stdin=subprocess.DEVNULL,
+                                                    capture_output=True, timeout=45, check=False)
+                            print("PowerShell direct startup:", label,
+                                  "exit:", direct.returncode,
+                                  "elapsed_s:", round(time.monotonic() - started_at, 2),
+                                  "stdout_bytes:", len(direct.stdout),
+                                  "stderr_bytes:", len(direct.stderr),
+                                  "expected_marker:", b"quoted value" in direct.stdout,
+                                  file=sys.stderr)
+                        except (OSError, subprocess.SubprocessError) as exc:
+                            print("PowerShell direct startup:", label, type(exc).__name__,
+                                  "elapsed_s:", round(time.monotonic() - started_at, 2), file=sys.stderr)
+                self.assertEqual(end["status"], "succeeded",
+                                 (name, end["status"], end["exit_code"], end["elapsed_s"], len(output)))
+                self.assertEqual(end["exit_code"], 0, (name, end["status"], end["elapsed_s"], len(output)))
                 self.assertIn("quoted value", output, name)
             if "cmd" in names:
                 page = c.call("shell_exec", command='echo "OUT" & echo ERR 1>&2 & exit /b 7',
