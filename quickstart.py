@@ -24,6 +24,8 @@ from urllib.request import Request, urlopen
 
 import httpx
 
+from cloudflared_install import find_cloudflared, locate_or_install, verified
+
 ROOT = Path(__file__).resolve().parent
 CLOUDFLARED_VERSION = "2026.12.2"
 # Official release asset SHA-256 manifest:
@@ -79,12 +81,26 @@ def key_for(path: Path) -> str:
     return key
 
 
-def cloudflared_binary(state: Path) -> str:
-    found = shutil.which("cloudflared")
+def cloudflared_binary(state: Path, *, use_package_managers=True) -> str:
+    windows = os.name == "nt"
+    found = find_cloudflared(windows)
     if found:
         return found
-    name = asset_name(platform.system(), platform.machine())
+    # A verified cached upstream release also counts as installed: do not
+    # rerun failed package managers during every subsequent quickstart.
     cache = state / "tools" / CLOUDFLARED_VERSION
+    try:
+        name = asset_name(platform.system(), platform.machine())
+        cached_asset = cache / name
+        cached = cached_asset.is_file() and digest(cached_asset) == ASSETS[name]
+    except RuntimeError:
+        # A package manager may support an architecture not in our pinned list.
+        cached = False
+    if not cached and windows and use_package_managers:
+        found = locate_or_install(windows=True)
+        if found:
+            return found
+    name = asset_name(platform.system(), platform.machine())
     cache.mkdir(parents=True, exist_ok=True)
     executable = cache / ("cloudflared.exe" if os.name == "nt" else "cloudflared")
     asset = cache / name
@@ -121,6 +137,8 @@ def cloudflared_binary(state: Path) -> str:
             shutil.copyfile(asset, executable)
     if os.name != "nt":
         executable.chmod(0o700)
+    if not verified(str(executable)):
+        raise RuntimeError("Verified official cloudflared asset did not pass the version probe")
     return str(executable)
 
 
@@ -174,7 +192,7 @@ def check_mcp(url: str, *, local: bool = False) -> bool:
         c.headers["MCP-Protocol-Version"] = version["protocolVersion"]
         c.post(url, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).raise_for_status()
         names = {t["name"] for t in rpc("tools/list")["tools"]}
-        if "shell_start" in names or "create_file" in names:
+        if {"shell_start", "shell_exec", "create_file"} & names:
             raise RuntimeError("Refusing to expose an unrestricted workspace")
         info = rpc("tools/call", {"name": "workspace_info", "arguments": {}})
         data = info.get("structuredContent") or json.loads(info["content"][0]["text"])
@@ -216,6 +234,8 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=ROOT / ".quickstart", help="private local logs and tool cache")
     parser.add_argument("--url-file", type=Path, help="optional new private file for full URL (no overwrite)")
     parser.add_argument("--check-only", action="store_true", help="local smoke test only; never start a tunnel")
+    parser.add_argument("--no-package-manager", action="store_true",
+                        help="skip Windows package-manager installs; use existing cloudflared or pinned download")
     args = parser.parse_args()
 
     def request_stop(*_):
@@ -251,7 +271,7 @@ def main():
                 print("Fixture-only MCP test passed.", flush=True)
                 return
             if args.tunnel == "cloudflared":
-                binary = cloudflared_binary(state)
+                binary = cloudflared_binary(state, use_package_managers=not args.no_package_manager)
                 tunnel = launch([binary, "tunnel", "--url", f"http://127.0.0.1:{port}",
                                  "--http-host-header", f"127.0.0.1:{port}"], run / "tunnel.log")
                 public = wait_tunnel(tunnel, run / "tunnel.log") + "/mcp/" + key

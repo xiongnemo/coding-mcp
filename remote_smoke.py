@@ -99,6 +99,7 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("instructions", ns)
                     catalog = {tool["name"]: tool for tool in (await rpc("tools/list"))["tools"]}
                     self.assertIn("shell_start", catalog)
+                    self.assertIn("shell_exec", catalog)
                     self.assertNotIn("demo_test_start", catalog)
                     self.assertIn("create_file", catalog)
                     self.assertIn("job_id", catalog["shell_start"]["outputSchema"]["properties"])
@@ -110,8 +111,13 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((root / "tests/new.txt").read_text(), "new")
                     self.assertTrue((await call("shell_start", command="printf TEST", request_id="bad",
                                                 cwd="../outside"))["isError"])
-                    started = (await call("shell_start", command="printf TEST", request_id="test-id",
-                                          cwd="tests"))["structuredContent"]
+                    self.assertTrue((await call("shell_exec", command="printf TEST", request_id="over-limit",
+                                                timeout_s=601, cwd="tests"))["isError"])
+                    started = (await call("shell_exec", command="printf TEST", request_id="test-id",
+                                          cwd="tests", wait_ms=0))["structuredContent"]
+                    repeated = (await call("shell_start", command="printf TEST", request_id="test-id",
+                                           cwd="tests"))["structuredContent"]
+                    self.assertEqual(started["job_id"], repeated["job_id"])
                     for _ in range(40):
                         status = (await call("job_read", job_id=started["job_id"]))["structuredContent"]
                         if status["status"] != "running":

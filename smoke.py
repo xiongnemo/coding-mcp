@@ -30,7 +30,7 @@ class Client:
         if self.token:
             fields["Authorization"] = "Bearer " + self.token
         fields.update(headers or {})
-        with request.urlopen(request.Request(self.url, raw, fields), timeout=3) as res:
+        with request.urlopen(request.Request(self.url, raw, fields), timeout=8) as res:
             return res.read()
 
     def rpc(self, method, params=None, *, notification=False):
@@ -293,8 +293,8 @@ class Smoke(unittest.TestCase):
             (root / "long.txt").write_bytes(b"x" * 65537)
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
-            c, _, proc = self.launch("--trusted-local-shell", d)
-            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.7")
+            c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "30")
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.8")
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")
@@ -319,19 +319,44 @@ class Smoke(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     c.call("read_file", path="alias.txt")
             command = "Write-Output TEST" if os.name == "nt" else "printf 'TEST\\n'"
-            jid = c.call("shell_start", command=command, request_id="native")["job_id"]
+            first = c.call("shell_exec", command=command, request_id="native", wait_ms=5000)
+            jid = first["job_id"]
+            self.assertEqual(c.call("shell_start", command=command, request_id="native")["job_id"], jid)
             end, out = self.complete(c, jid)
             self.assertEqual(end["exit_code"], 0)
             self.assertIn("TEST", out)
+            self.assertEqual(end["timeout_s"], 20)
+            self.assertEqual(c.call("workspace_info")["shell_max_timeout_s"], 30)
+            with self.assertRaises(ValueError):
+                c.call("shell_exec", command=command, request_id="invalid-timeout", timeout_s=31)
+            if os.name != "nt":
+                self.assertEqual(first["status"], "succeeded")
             with self.assertRaises(ValueError):
                 c.call("shell_start", command=command + " ", request_id="native")
+            with self.assertRaises(ValueError):
+                c.call("shell_exec", command=command, request_id="invalid-wait", wait_ms=5001)
+            mixed = ("[Console]::Out.WriteLine('OUT'); [Console]::Error.WriteLine('ERR'); exit 7" if os.name == "nt"
+                     else "printf OUT; printf ERR >&2; exit 7")
+            page = c.call("shell_exec", command=mixed, request_id="streams", wait_ms=0)
+            tail, _ = self.complete(c, page["job_id"], cursor=page["next_cursor"])
+            result = c.call("job_read", job_id=page["job_id"], cursor=0)
+            self.assertEqual(tail["exit_code"], 7)
+            self.assertIn("OUT", "".join(e["text"] for e in result["entries"] if e["stream"] == "stdout"))
+            self.assertIn("ERR", "".join(e["text"] for e in result["entries"] if e["stream"] == "stderr"))
             for path in ("../outside", "C:/Windows/test.txt", "x.txt:stream", ".git/config"):
                 with self.assertRaises(ValueError):
                     c.call("read_file", path=path)
             slow = "Start-Sleep -Seconds 10" if os.name == "nt" else "sleep 10"
-            timed = c.call("shell_start", command=slow, request_id="timeout", timeout_s=1)["job_id"]
+            yielded = c.call("shell_exec", command=slow, request_id="timeout", timeout_s=1, wait_ms=0)
+            self.assertEqual(yielded["status"], "running")
+            timed = yielded["job_id"]
             end, _ = self.complete(c, timed)
             self.assertEqual(end["status"], "timed_out")
+            self.assertEqual(end["timeout_s"], 1)
+            cancel = c.call("shell_exec", command=slow, request_id="cancel-local", wait_ms=0)
+            c.call("job_cancel", job_id=cancel["job_id"])
+            end, _ = self.complete(c, cancel["job_id"])
+            self.assertEqual(end["status"], "cancelled")
             self.stop(proc)  # release cwd before Windows temp cleanup
 
 

@@ -161,7 +161,7 @@ wheels = [
 
 [[package]]
 name = "coding-mcp"
-version = "0.2.7"
+version = "0.2.8"
 source = { virtual = "." }
 dependencies = [
     { name = "mcp" },

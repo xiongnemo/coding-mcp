@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.8 (preview)
+
+- Windows Quickstart: existing executable discovery and version checks; installed Scoop → user-scoped WinGet → Chocolatey; bounded attempts and validated pinned-release fallback. Optional package-manager opt-out.
+- Bounded hybrid `shell_exec` with shared idempotent jobs, configurable default/max timeout, optional bounded `job_read` wait, and explicit output/cancellation status. Native shell remains loopback + bearer; remote shell stays OAuth + isolated container.
+- Regression and mocked package-manager tests in the existing Linux/macOS/Windows CI matrix.
+
 ## 0.2.7 (preview)
 
 - Added one-command demo installer for Windows, Linux and macOS; random key, free loopback port, verified cloudflared download, temporary HTTPS tunnel and automatic cleanup.

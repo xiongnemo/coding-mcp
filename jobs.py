@@ -19,6 +19,8 @@ class Job:
     timeout: int
     cleanup: object = None
     deadline_exit_124: bool = False
+    requested_timeout: int | None = None
+    output_incomplete: bool = False
     started: float = field(default_factory=time.monotonic)
     lock: threading.RLock = field(default_factory=threading.RLock)
     entries: deque = field(default_factory=lambda: deque(maxlen=256))
@@ -32,6 +34,8 @@ class Job:
     def append(self, stream, chunk):
         if chunk:
             with self.lock:
+                if self.finished is not None:
+                    return  # terminal snapshots stay stable
                 self.seq += 1
                 self.entries.append({"cursor": self.seq, "stream": stream, "text": chunk})
 
@@ -45,6 +49,9 @@ class Job:
             return dict(
                 status=self.status, exit_code=self.exit_code, entries=entries,
                 next_cursor=nxt, output_gap=cursor < earliest - 1, has_more=nxt < self.seq,
+                timeout_s=self.requested_timeout or self.timeout,
+                output_incomplete=self.output_incomplete,
+                cancel_requested=self.stop_reason == "cancelled",
                 elapsed_s=round((self.finished or time.monotonic()) - self.started, 2),
             )
 
@@ -81,7 +88,7 @@ class Job:
         for reader in readers:
             reader.start()
         try:
-            rc = self.process.wait(self.timeout)
+            rc = self.process.wait(max(0, self.timeout - (time.monotonic() - self.started)))
         except subprocess.TimeoutExpired:
             self.terminate("timed_out")
             rc = self.process.wait()
@@ -102,6 +109,7 @@ class Job:
         for reader in readers:
             reader.join(timeout=1)
         with self.lock:
+            self.output_incomplete = any(reader.is_alive() for reader in readers)
             self.exit_code = rc
             self.status = self.stop_reason or ("timed_out" if self.deadline_exit_124 and rc == 124 else "succeeded" if rc == 0 else "failed")
             self.finished = time.monotonic()
@@ -115,7 +123,7 @@ class Jobs:
         self.jobs = {}
         self.requests = {}
 
-    def start(self, argv, cwd, key, timeout, identity=None, cleanup=None, deadline_exit_124=False):
+    def start(self, argv, cwd, key, timeout, identity=None, cleanup=None, deadline_exit_124=False, requested_timeout=None):
         digest = hashlib.sha256(json.dumps([identity if identity is not None else argv, str(cwd), timeout]).encode()).hexdigest()
         with self.lock:
             for jid, job in list(self.jobs.items()):
@@ -143,7 +151,7 @@ class Jobs:
                 start_new_session=os.name != "nt",
             )
             jid = uuid.uuid4().hex
-            job = self.jobs[jid] = Job(proc, timeout, cleanup, deadline_exit_124)
+            job = self.jobs[jid] = Job(proc, timeout, cleanup, deadline_exit_124, requested_timeout)
             self.requests[key] = (digest, jid)
             threading.Thread(target=job.manage, daemon=True).start()
             return jid

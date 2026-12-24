@@ -18,7 +18,7 @@ Windows PowerShell：
 $f=Join-Path $env:TEMP ('coding-mcp-install-'+[guid]::NewGuid()+'.ps1'); Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xiongnemo/coding-mcp/master/install.ps1 -OutFile $f; & $f
 ```
 
-先检查脚本内容。自动拉取源码、使用/安装 uv、按锁文件安装、随机 key、空闲端口、Cloudflare Quick Tunnel，并在终端打印完整 URL。使用已安装 cloudflared，或下载经 SHA-256 校验的固定官方版本。按 Ctrl+C 停止两进程。默认不暴露真实工作区或任意 Shell。可设置 `CODING_MCP_REF` 指向审核过的 commit/tag；`CODING_MCP_INSTALL_ROOT` 指定安装目录。已克隆 repo 可以直接运行 `uv run --locked quickstart.py`；其他 tunnel（如已配置的 ngrok）使用 `--tunnel none` 自行提供 HTTPS 地址，同时正确改写 Host。
+先检查脚本内容。自动拉取源码、使用/安装 uv、按锁文件安装、随机 key、空闲端口、Cloudflare Quick Tunnel，并在终端打印完整 URL。优先检测 PATH、Windows 注册表 PATH 及 Scoop/WinGet/Chocolatey 常见目录中可用的 cloudflared，并执行版本探测。Windows 未安装时依次尝试已存在的 Scoop → WinGet（用户级）→ Chocolatey；每个安装限时 180 秒，随后重新探测，全部失败才下载经 SHA-256 校验的固定官方版本。不安装新的包管理器，不主动请求提权。运行安装脚本即选择非交互式安装，WinGet 使用同意软件包及源协议的参数。可用 `uv run --locked quickstart.py --no-package-manager` 跳过包管理器。按 Ctrl+C 停止两进程。默认不暴露真实工作区或任意 Shell。可设置 `CODING_MCP_REF` 指向审核过的 commit/tag；`CODING_MCP_INSTALL_ROOT` 指定安装目录。已克隆 repo 可以直接运行 `uv run --locked quickstart.py`；其他 tunnel（如已配置的 ngrok）使用 `--tunnel none` 自行提供 HTTPS 地址，同时正确改写 Host。
 
 ## 1. 安装与本地预检
 
@@ -94,7 +94,7 @@ uv run --locked server.py --web-demo
 
 ## 4. 本机 shell 开发预览
 
-`--trusted-local-shell <绝对项目路径>` 会启用 `shell_start(command, request_id, timeout_s)`，Windows 用 PowerShell，macOS/Linux 用 `/bin/sh`。只允许本机回环，要求用随机令牌作为 `Authorization: Bearer …`，没有默认凭据。
+`--trusted-local-shell <绝对项目路径>` 会启用 `shell_start(command, request_id, timeout_s, cwd)` 及 `shell_exec(command, request_id, timeout_s, cwd, wait_ms)`，Windows 用 PowerShell，macOS/Linux 用 `/bin/sh`。只允许本机回环，要求用随机令牌作为 `Authorization: Bearer …`，没有默认凭据。
 
 ```powershell
 $env:CODING_MCP_TOKEN = uv run --locked python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -113,3 +113,12 @@ Job ID 与 HTTP 连接无关，服务进程重启后不恢复；日志保留最�
 上线前仍需：两款普通 Chat 实测、Windows/macOS 原生验收、OAuth 与每设备/工作区授权、OS 级隔离。不要把本原型当成可上线的远程 shell。
 
 能力对标、发布边界和后续开发顺序见 [PARITY.md](PARITY.md)。
+
+### Shell 与 Job 的生命周期
+
+- `shell_start` 一律后台执行，立即返回 job ID，HTTP 断开不代表命令停止。
+- `shell_exec` 共用同一个 Job Manager，但会短暂等待（默认 1 秒、最多 5 秒，0 立即返回）。如果完成则直接取得退出码及日志；仍在运行则返回 job ID 和当前日志页。
+- `job_read(job_id, cursor, wait_ms)` 可选等待 0–5000ms，使用上次返回的 `next_cursor` 继续读取 stdout/stderr。如果 `has_more=true`，即使任务已结束也需继续读；`output_gap` / `output_incomplete` 表示日志不完整。
+- `job_cancel` 发出取消请求，随后读取最终状态。重试同一条命令时保留相同的 request_id、cwd 和 timeout_s，避免重复执行。
+- 启动时可设置 `--shell-default-timeout 120 --shell-max-timeout 300`；单条命令的 `timeout_s` 不得超过配置最大值。本地硬上限 900 秒、远程 600 秒。远程容器额外给 Docker 启停预留至多 10 秒，清理可能再耗时数秒。普通命令超时由服务端负责，不依赖网页聊天的请求超时。
+- 当前模式不提供交互式 stdin/PTY。原生 Shell 仍仅用于可信本机回环、Bearer 鉴权，不得通过公网 tunnel 暴露；远程 Shell 使用 OAuth 与隔离容器。
