@@ -62,7 +62,7 @@ At startup the trusted-local profile discovers executable candidates and reports
 
 Example: `shell_exec(command="printf hello", request_id="hello-01", shell="bash", timeout_s=30)` or `shell_exec(command="Get-Location", request_id="cwd-01", shell="pwsh")`. Omit shell to preserve the default. Use the selected shell's command syntax. Switching the effective shell requires a new request ID; retrying with explicit default and identical arguments does not run twice.
 
-Shells are invoked non-interactively without login/user profile loading where supported; the native environment remains restricted to inherited essential variables (system-wide shell startup configuration may still apply). PowerShell uses encoded command arguments to preserve quoting; cmd disables AutoRun. This is not an OS sandbox and does not expose native shells through the public quickstart.
+Shells are invoked non-interactively without login/user profile loading where supported; the native environment remains restricted to inherited essential variables, including normal Windows user/system directory paths (not credentials or PSModulePath) (system-wide shell startup configuration may still apply). PowerShell uses encoded command arguments to preserve quoting; cmd disables AutoRun. This is not an OS sandbox and does not expose native shells through the public quickstart.
 
 The authenticated remote profile requires a stable public HTTPS resource URL, external OAuth provider and locally preloaded Docker image. See [REMOTE.md](REMOTE.md). It does not offer a native Windows or macOS remote shell. Never publish an unauthenticated real-workspace service or the trusted local shell profile.
 

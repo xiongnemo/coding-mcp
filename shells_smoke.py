@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from shells import Shell, discover_shells
+from server import child_environment
 
 
 class ShellTests(unittest.TestCase):
@@ -70,6 +71,23 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(args[1:-1], ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
             self.assertEqual(base64.b64decode(args[-1]).decode("utf-16-le"), command)
             self.assertEqual(shell.public(), {"name": name, "description": "test"})
+
+    def test_native_windows_environment_keeps_shell_paths_not_secrets(self):
+        windows_paths = {"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA",
+                         "TEMP", "TMP", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+                         "PROGRAMW6432", "SYSTEMDRIVE"}
+        secrets = {"CODING_MCP_TOKEN", "CODING_MCP_WEB_KEY", "OPENAI_API_KEY",
+                   "GITHUB_TOKEN", "AZURE_CLIENT_SECRET", "AWS_SECRET_ACCESS_KEY",
+                   "PSModulePath", "BASH_ENV", "ENV", "ZDOTDIR"}
+        source = {name: "synthetic" for name in windows_paths | secrets | {"PATH", "SystemRoot", "WINDIR"}}
+        native = child_environment(Path.cwd(), native_shell=True, windows=True, environ=source)
+        self.assertTrue(windows_paths <= set(native))
+        self.assertIn("SystemRoot", native)
+        self.assertTrue(secrets.isdisjoint(native))
+        for is_native, windows in ((False, True), (True, False)):
+            filtered = child_environment(Path.cwd(), native_shell=is_native, windows=windows, environ=source)
+            self.assertTrue(windows_paths.isdisjoint(filtered))
+            self.assertTrue(secrets.isdisjoint(filtered))
 
     def test_empty_discovery(self):
         self.assertEqual(discover_shells(True, env={}, executable=lambda _: False, registry_roots=()), ({}, None))

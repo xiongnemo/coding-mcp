@@ -142,9 +142,22 @@ def replace_once(p, old, new, original):
             tmp_path.unlink(missing_ok=True)
 
 
-def child_environment(root):
+def child_environment(root, *, native_shell=False, windows=None, environ=None):
     names = {"PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "LANG", "LC_ALL", "TERM"}
-    env = {k: v for k, v in os.environ.items() if k.upper() in names}
+    windows = os.name == "nt" if windows is None else windows
+    environ = os.environ if environ is None else environ
+    if native_shell and windows:
+        # Windows PowerShell 5.1/.NET Framework, cmd, and ordinary build tools
+        # need the system and user-profile directory variables even with
+        # -NoProfile. For example, PowerShell maintains local module-analysis
+        # caches and may fail on hosts without a usable LOCALAPPDATA/TEMP.
+        # Forward only named directory variables, not the entire environment
+        # (especially not tokens, cloud credentials, or PSModulePath).
+        names.update({"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "APPDATA",
+                      "TEMP", "TMP", "PROGRAMDATA", "ALLUSERSPROFILE", "PROGRAMFILES",
+                      "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+                      "COMMONPROGRAMFILES(X86)", "COMMONPROGRAMW6432", "SYSTEMDRIVE"})
+    env = {k: v for k, v in environ.items() if k.upper() in names}
     env.update({"PWD": str(root), "PYTHONUTF8": "1", "GIT_TERMINAL_PROMPT": "0"})
     return env
 
@@ -187,7 +200,7 @@ def build(root, native_shell=False, remote=None, default_timeout_s=120, max_time
         )
 
     lock = threading.RLock()
-    jobs = Jobs(remote.env if remote is not None else child_environment(root),
+    jobs = Jobs(remote.env if remote is not None else child_environment(root, native_shell=native_shell),
                 max_running=1 if remote is not None else 4 if native_shell else 2)
     allowed = None if native_shell else frozenset(FIXTURE)
     if allowed is not None:

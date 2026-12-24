@@ -383,7 +383,26 @@ class Smoke(unittest.TestCase):
                 started = c.call("shell_exec", command=quote_command, request_id="probe-" + name,
                                  shell=name, wait_ms=1000)
                 end, output = self.complete(c, started["job_id"])
-                self.assertEqual(end["exit_code"], 0, (name, output))
+                if os.name == "nt" and name in {"pwsh", "powershell"} and end["exit_code"] != 0:
+                    # Diagnostic only: do not rerun or relax the actual MCP
+                    # assertion. Compare direct startup with the same allowlist
+                    # to distinguish PowerShell startup from Job Object handling.
+                    from server import child_environment
+                    from shells import discover_shells
+                    available, _ = discover_shells()
+                    diagnostic_env = child_environment(root, native_shell=True)
+                    print("PowerShell native probe failed:", name, "job result:", repr(end),
+                          "environment keys:", sorted(diagnostic_env), file=sys.stderr)
+                    try:
+                        direct = subprocess.run(available[name].invocation(quote_command), cwd=root,
+                                                env=diagnostic_env, stdin=subprocess.DEVNULL,
+                                                capture_output=True, timeout=15, check=False)
+                        print("PowerShell direct sanitized startup:", direct.returncode,
+                              "stdout:", repr(direct.stdout[:1024]), "stderr:", repr(direct.stderr[:1024]),
+                              file=sys.stderr)
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        print("PowerShell direct sanitized startup error:", type(exc).__name__, file=sys.stderr)
+                self.assertEqual(end["exit_code"], 0, (name, end, output))
                 self.assertIn("quoted value", output, name)
             if "cmd" in names:
                 page = c.call("shell_exec", command='echo "OUT" & echo ERR 1>&2 & exit /b 7',
