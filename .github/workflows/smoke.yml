@@ -20,3 +20,4 @@ jobs:
       - run: uv lock --check
       - run: uv run --locked smoke.py
       - run: uv run --locked remote_smoke.py
+      - run: uv run --locked quickstart.py --tunnel none --check-only

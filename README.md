@@ -4,7 +4,25 @@ A cross-platform workspace connector for ordinary **ChatGPT Web Chat** and **Gem
 
 [中文部署与验收指南](README.zh-CN.md) · [Remote shell setup](REMOTE.md) · [Tool parity and roadmap](PARITY.md) · [Security](SECURITY.md)
 
-## Quick start
+## One-command install + temporary HTTPS tunnel (demo)
+
+Linux / macOS (download the script before executing):
+
+```sh
+f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/xiongnemo/coding-mcp/master/install.sh -o "$f" && sh "$f"
+```
+
+Windows PowerShell:
+
+```powershell
+$f=Join-Path $env:TEMP ('coding-mcp-install-'+[guid]::NewGuid()+'.ps1'); Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xiongnemo/coding-mcp/master/install.ps1 -OutFile $f; & $f
+```
+
+Review the scripts first. The installer downloads the project to a new user-owned directory, uses installed uv or the pinned upstream uv installer, installs the locked Python dependencies, and runs the disposable demo on a free loopback port. The launcher uses an installed cloudflared or downloads a pinned, SHA-256-verified official release, creates a new random capability key, checks MCP initialization, starts a free Cloudflare Quick Tunnel, and prints the complete private HTTPS URL. Keep the terminal open. Ctrl+C stops the processes. No admin privileges or account token are required for the default demo. It never opens a real-workspace shell to the internet.
+
+Set `CODING_MCP_REF` to a reviewed tag/commit and use the matching raw script URL to pin the source. Set `CODING_MCP_INSTALL_ROOT` to choose a user-owned installation directory. Existing repositories are not overwritten. To bring your own tunnel provider (for example a configured ngrok agent), use `uv run --locked quickstart.py --tunnel none`, preserving the origin Host; add your actual HTTPS base URL to the local `/mcp/...` path. `--key-file` optionally persists a private key across runs; default keys are new each run. `--url-file` writes the full URL to a new private file. An unattended tunnel is not a production service.
+
+## Manual quick start
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use Python 3.12 (selected automatically by uv).
 

@@ -1,8 +1,24 @@
-# Coding MCP v2.6 Preview
+# Coding MCP v2.7 Preview
 
 这是根据原包 v1.2.0 的工具接口做的独立 Python 原型，不覆盖原 ZIP，也不复用原版自建 OAuth。目标客户端**只有 ChatGPT 网页普通 Chat 和 Gemini 网页 Chat**。Work、Codex、Gemini CLI、开发者检查器都不算网页 Chat 验收。
 
 v2.5 新增 `--remote-shell --workspace <目录>`，供两个网页 Chat 使用经 OAuth 鉴权的真实容器 shell，另有工具说明、权限标注、输出 schema 与 MCP 指南资源。**上手先看 [REMOTE.md](REMOTE.md)**。现有 demo 连接流程仍可用，不共用 demo 密钥或认证方式。
+
+## 0. 一句话安装（仅隔离 demo）
+
+Linux/macOS：
+
+```sh
+f=$(mktemp) && curl -fsSL https://raw.githubusercontent.com/xiongnemo/coding-mcp/master/install.sh -o "$f" && sh "$f"
+```
+
+Windows PowerShell：
+
+```powershell
+$f=Join-Path $env:TEMP ('coding-mcp-install-'+[guid]::NewGuid()+'.ps1'); Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/xiongnemo/coding-mcp/master/install.ps1 -OutFile $f; & $f
+```
+
+先检查脚本内容。自动拉取源码、使用/安装 uv、按锁文件安装、随机 key、空闲端口、Cloudflare Quick Tunnel，并在终端打印完整 URL。使用已安装 cloudflared，或下载经 SHA-256 校验的固定官方版本。按 Ctrl+C 停止两进程。默认不暴露真实工作区或任意 Shell。可设置 `CODING_MCP_REF` 指向审核过的 commit/tag；`CODING_MCP_INSTALL_ROOT` 指定安装目录。已克隆 repo 可以直接运行 `uv run --locked quickstart.py`；其他 tunnel（如已配置的 ngrok）使用 `--tunnel none` 自行提供 HTTPS 地址，同时正确改写 Host。
 
 ## 1. 安装与本地预检
 

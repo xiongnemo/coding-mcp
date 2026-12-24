@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7 (preview)
+
+- Added one-command demo installer for Windows, Linux and macOS; random key, free loopback port, verified cloudflared download, temporary HTTPS tunnel and automatic cleanup.
+- Added local MCP quickstart preflight to CI.
+- Demo checks now use a fixed Python worker rather than invoking PowerShell on Windows, avoiding CI shell startup latency. No user-supplied code is evaluated.
+
 ## 0.2.6 (preview)
 
 - First public preview of the independent v2 implementation, Apache-2.0.

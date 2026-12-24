@@ -1,6 +1,6 @@
 [project]
 name = "coding-mcp"
-version = "0.2.6"
+version = "0.2.7"
 description = "Cross-platform workspace MCP connector for web chat clients"
 license = "Apache-2.0"
 readme = "README.md"

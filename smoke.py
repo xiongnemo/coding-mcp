@@ -294,7 +294,7 @@ class Smoke(unittest.TestCase):
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
             c, _, proc = self.launch("--trusted-local-shell", d)
-            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.6")
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.7")
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")

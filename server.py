@@ -27,7 +27,7 @@ from jobs import Jobs
 from remote import DockerRunner, OAuth, RemoteAuth
 from workspace import ANSWER, EXPECTED, FIXTURE, MARKER, SEARCH_MAX_FILES, diff_preview, file_matches, fixtures, project_files
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 MAX_TEXT = 65536
 IS_WIN = os.name == "nt"
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -368,19 +368,15 @@ def build(root, native_shell=False, remote=None):
                         tree = ast.parse(read_bounded(select(ANSWER)))
                         wanted = ast.parse(f"def answer():\n    return {expected}\n")
                         success = ast.dump(tree) == ast.dump(wanted)
-                if IS_WIN:
-                    # Windows PowerShell ships with the supported Windows 10/11 baseline.
-                    exe = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
-                    exe = exe / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-                    script = "Write-Output 'start'; Start-Sleep -Seconds 3; " + (
-                        "Write-Output 'PASS'; exit 0" if success else "Write-Output 'FAIL'; exit 1"
-                    )
-                    argv = [str(exe), "-NoProfile", "-NonInteractive", "-Command", script]
-                else:
-                    script = "printf 'start\\n'; /bin/sleep 3; " + (
-                        "printf 'PASS\\n'; exit 0" if success else "printf 'FAIL\\n'; exit 1"
-                    )
-                    argv = ["/bin/sh", "-c", script]
+                # The disposable fixture does not need a native shell. Use a
+                # fixed stdlib Python worker on every OS; this avoids slow or
+                # policy-dependent PowerShell startup on Windows CI runners.
+                # No file content or user text is evaluated as Python code.
+                exe = getattr(sys, "_base_executable", sys.executable)
+                static = ("import sys,time; print('start',flush=True); time.sleep(3); "
+                          "ok=sys.argv[1]=='1'; print('PASS' if ok else 'FAIL',flush=True); "
+                          "sys.exit(0 if ok else 1)")
+                argv = [exe, "-I", "-c", static, "1" if success else "0"]
                 return {"job_id": jobs.start(argv, root, request_id, 15, identity='demo-test-' + profile)}
             return await to_thread(work)
 
