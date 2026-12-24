@@ -1,5 +1,6 @@
 """Test OAuth challenge, policy and remote MCP lifecycle with a local fake runner."""
 import asyncio
+import json
 import os
 from pathlib import Path
 import sys
@@ -100,6 +101,12 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
                     catalog = {tool["name"]: tool for tool in (await rpc("tools/list"))["tools"]}
                     self.assertIn("shell_start", catalog)
                     self.assertIn("shell_exec", catalog)
+                    result = await call("workspace_info")
+                    info = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+                    self.assertEqual(info["default_shell"], "sh")
+                    self.assertEqual([s["name"] for s in info["shells"]], ["sh"])
+                    self.assertTrue((await call("shell_exec", command="printf TEST", request_id="host-shell",
+                                                cwd="tests", shell="pwsh"))["isError"])
                     self.assertNotIn("demo_test_start", catalog)
                     self.assertIn("create_file", catalog)
                     self.assertIn("job_id", catalog["shell_start"]["outputSchema"]["properties"])
@@ -116,7 +123,7 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
                     started = (await call("shell_exec", command="printf TEST", request_id="test-id",
                                           cwd="tests", wait_ms=0))["structuredContent"]
                     repeated = (await call("shell_start", command="printf TEST", request_id="test-id",
-                                           cwd="tests"))["structuredContent"]
+                                           cwd="tests", shell="sh"))["structuredContent"]
                     self.assertEqual(started["job_id"], repeated["job_id"])
                     for _ in range(40):
                         status = (await call("job_read", job_id=started["job_id"]))["structuredContent"]

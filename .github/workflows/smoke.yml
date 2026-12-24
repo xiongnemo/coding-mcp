@@ -21,4 +21,5 @@ jobs:
       - run: uv run --locked smoke.py
       - run: uv run --locked remote_smoke.py
       - run: uv run --locked quickstart_smoke.py
+      - run: uv run --locked shells_smoke.py
       - run: uv run --locked quickstart.py --tunnel none --check-only

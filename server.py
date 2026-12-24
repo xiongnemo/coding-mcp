@@ -25,11 +25,11 @@ import uvicorn
 from audit import Audit
 from jobs import Jobs
 from remote import DockerRunner, OAuth, RemoteAuth
+from shells import discover_shells, REMOTE_SHELL as CONTAINER_SHELL
 from workspace import ANSWER, EXPECTED, FIXTURE, MARKER, SEARCH_MAX_FILES, diff_preview, file_matches, fixtures, project_files
 
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 MAX_TEXT = 65536
-IS_WIN = os.name == "nt"
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 DEMO_JOB = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -44,7 +44,7 @@ WaitMs = Annotated[int, Field(ge=0, le=5000, description="Maximum time to wait f
 Relpath = Annotated[str, Field(min_length=1, max_length=512, description="Project-relative path, using forward slashes. No .. or absolute paths.")]
 Txt = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
 NewText = Annotated[str, Field(max_length=MAX_TEXT, description="UTF-8 text; may be empty.")]
-Command = Annotated[str, Field(min_length=1, max_length=4096, description="Non-interactive command for the shell reported by workspace_info.")]
+Command = Annotated[str, Field(min_length=1, max_length=4096, description="Non-interactive command in the selected shell dialect. See workspace_info.")]
 SmallText = Annotated[str, Field(min_length=1, max_length=256)]
 PageSize = Annotated[int, Field(ge=1, le=100)]
 
@@ -154,10 +154,19 @@ def build(root, native_shell=False, remote=None, default_timeout_s=120, max_time
     max_timeout_s = hard_limit if max_timeout_s is None else max_timeout_s
     if not 1 <= default_timeout_s <= max_timeout_s <= hard_limit:
         raise ValueError(f"shell timeout must satisfy 1 <= default <= max <= {hard_limit}")
+    if remote is not None:
+        available, default_shell = {"sh": CONTAINER_SHELL}, "sh"
+    elif native_shell:
+        available, default_shell = discover_shells()
+        if default_shell is None:
+            raise ValueError("no recognized native shell executable found")
+    else:
+        available, default_shell = {}, None
+
     mcp = FastMCP(
         "Nemo Coding Connector",
         instructions=(
-            "Start with workspace_info to identify the execution mode. Use workspace-relative / paths. "
+            "Start with workspace_info to identify the execution mode, available shells and default shell. Use workspace-relative / paths. "
             "Inspect before editing and use workspace_diff to review changes. Use create_file only for a new file. Use shell_exec for quick commands and shell_start for longer tasks when available. "
             "A background job ID is not a success result: call job_read from next_cursor returned by shell_exec or cursor=0 after shell_start, then reuse next_cursor "
             "until status is terminal and has_more is false. Reuse request_id only when retrying the same command. "
@@ -261,11 +270,13 @@ def build(root, native_shell=False, remote=None, default_timeout_s=120, max_time
 
     @mcp.tool(annotations=READ)
     def workspace_info() -> dict:
-        """Report the OS and whether this is the disposable demo or a trusted local workspace."""
+        """Report execution mode, available shell IDs and descriptions, and default shell."""
         mode = "remote-container" if remote is not None else "trusted-local-shell" if native_shell else "demo"
         return dict(os=sys.platform, connector_version=VERSION, mode=mode, workspace=root.name if native_shell else "disposable-demo",
-                    shell="linux /bin/sh" if remote is not None else "PowerShell" if native_shell and IS_WIN
-                    else "/bin/sh" if native_shell else None,
+                    shell="linux /bin/sh" if remote is not None else "PowerShell" if default_shell in {"pwsh", "powershell"}
+                    else "/bin/sh" if default_shell == "sh" else default_shell,
+                    default_shell=default_shell,
+                    shells=[entry.public() for entry in available.values()],
                     shell_project_writable=False if remote is not None else None,
                     shell_network="disabled" if remote is not None else None,
                     shell_default_timeout_s=default_timeout_s if native_shell else None,
@@ -331,16 +342,18 @@ def build(root, native_shell=False, remote=None, default_timeout_s=120, max_time
             return await to_thread(work)
 
     if native_shell:
-        if remote is None:
-            if IS_WIN:
-                system = os.environ.get("SYSTEMROOT", r"C:\Windows")
-                default = str(Path(system) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
-                shell = [shutil.which("pwsh") or default, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]
-            else:
-                shell = ["/bin/sh", "-c"]
-
+        # Dynamic Literal keeps tools/list constrained to what this server
+        # can actually execute, in addition to the explicit runtime check.
+        ShellSelector = Annotated[Literal[tuple(available)],
+                                  Field(description="Select an available shell; omit for workspace_info.default_shell.")]
         annotations = REMOTE_SHELL if remote is not None else SHELL
-        async def start_shell(command, request_id, timeout_s, cwd):
+        async def start_shell(command, request_id, timeout_s, cwd, shell):
+            chosen = default_shell if shell is None else shell
+            if chosen not in available:
+                raise ValueError("shell unavailable; consult workspace_info.shells")
+            if "\x00" in command:
+                raise ValueError("command must not contain a NUL character")
+            identity = [chosen, command]
             if timeout_s > max_timeout_s:
                 raise ValueError(f"commands may run for at most {max_timeout_s} seconds")
             path = root if cwd is None else select(cwd)
@@ -350,31 +363,33 @@ def build(root, native_shell=False, remote=None, default_timeout_s=120, max_time
                 relative = "" if path == root else path.relative_to(root).as_posix()
                 argv, cleanup = remote.prepare(command, request_id, timeout_s, relative)
                 return await to_thread(jobs.start, argv, root, request_id, timeout_s + 10,
-                                       cleanup=cleanup, deadline_exit_124=True, requested_timeout=timeout_s)
-            return await to_thread(jobs.start, [*shell, command], path, request_id, timeout_s)
+                                       identity=[*identity, relative], cleanup=cleanup, deadline_exit_124=True, requested_timeout=timeout_s)
+            return await to_thread(jobs.start, available[chosen].invocation(command), path, request_id, timeout_s, identity=identity)
 
         @mcp.tool(title="Start shell command in background", annotations=annotations)
         async def shell_start(command: Command, request_id: ReqId, timeout_s: Seconds = default_timeout_s,
-                              cwd: Relpath | None = None) -> StartedJob:
+                              cwd: Relpath | None = None, shell: ShellSelector | None = None) -> StartedJob:
             """Start a non-interactive command and return its job ID without waiting for completion.
-            Native trusted mode uses PowerShell on Windows and /bin/sh on Linux/macOS, with OS-user
+            Native trusted mode detects supported shells at startup. Choose shell from workspace_info, or omit
+            it to use default_shell. Commands execute with OS-user
             permissions, not a sandbox. Remote mode uses offline Linux /bin/sh with a read-only project
             mount; write scratch output to /tmp. cwd is relative to the project root. No stdin.
             Use job_read for incremental stdout/stderr, status and exit code; job_cancel to cancel.
-            Reuse request_id only when retrying the identical command, cwd and timeout."""
-            return {"job_id": await start_shell(command, request_id, timeout_s, cwd)}
+            Reuse request_id only when retrying the identical command, cwd, effective shell and timeout."""
+            return {"job_id": await start_shell(command, request_id, timeout_s, cwd, shell)}
 
         @mcp.tool(title="Execute shell command or yield a job", annotations=annotations)
         async def shell_exec(command: Command, request_id: ReqId, timeout_s: Seconds = default_timeout_s,
-                             cwd: Relpath | None = None, wait_ms: WaitMs = 1000) -> ExecPage:
+                             cwd: Relpath | None = None, wait_ms: WaitMs = 1000,
+                             shell: ShellSelector | None = None) -> ExecPage:
             """Run a non-interactive command and wait briefly (0-5000ms). Returns a job ID,
             status, exit code if finished, and the first bounded page of stdout/stderr.
             If still running, continue with job_read(job_id, cursor=next_cursor), not another
             start. If has_more is true, read further pages even after completion. timeout_s
             limits the command; wait_ms limits only this tool response. Same execution environment
-            and permissions as shell_start; no stdin. Identical request_id, command,
-            cwd and timeout reuse the same job, even across shell_exec and shell_start."""
-            jid = await start_shell(command, request_id, timeout_s, cwd)
+            and permissions as shell_start; no stdin. Select shell from workspace_info or omit for the default.
+            Identical request_id, command, cwd, effective shell and timeout reuse the same job, even across shell_exec and shell_start."""
+            jid = await start_shell(command, request_id, timeout_s, cwd, shell)
             job = jobs.get(jid)
             if wait_ms:
                 await to_thread(job.done.wait, wait_ms / 1000)

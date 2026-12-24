@@ -94,7 +94,7 @@ uv run --locked server.py --web-demo
 
 ## 4. 本机 shell 开发预览
 
-`--trusted-local-shell <绝对项目路径>` 会启用 `shell_start(command, request_id, timeout_s, cwd)` 及 `shell_exec(command, request_id, timeout_s, cwd, wait_ms)`，Windows 用 PowerShell，macOS/Linux 用 `/bin/sh`。只允许本机回环，要求用随机令牌作为 `Authorization: Bearer …`，没有默认凭据。
+`--trusted-local-shell <绝对项目路径>` 会启用 `shell_start(command, request_id, timeout_s, cwd)` 及 `shell_exec(command, request_id, timeout_s, cwd, wait_ms)`，启动时检测本机已安装的受支持 Shell。默认仍优先 Windows PowerShell（优先 pwsh），macOS/Linux 默认 `/bin/sh`。只允许本机回环，要求用随机令牌作为 `Authorization: Bearer …`，没有默认凭据。
 
 ```powershell
 $env:CODING_MCP_TOKEN = uv run --locked python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -113,6 +113,13 @@ Job ID 与 HTTP 连接无关，服务进程重启后不恢复；日志保留最�
 上线前仍需：两款普通 Chat 实测、Windows/macOS 原生验收、OAuth 与每设备/工作区授权、OS 级隔离。不要把本原型当成可上线的远程 shell。
 
 能力对标、发布边界和后续开发顺序见 [PARITY.md](PARITY.md)。
+
+### 多 Shell 自动检测与选择
+
+- 本机模式启动时检查 PATH 和常见安装目录；不会为了检测而执行候选程序。Windows 支持 `pwsh`、`powershell`、`cmd`、`git-bash`；Git Bash 从 Git for Windows 的真实安装布局识别，不会把 WSL 的 `bash.exe` 当作 Git Bash。Linux/macOS 支持 `sh`、`bash`、`zsh`、`fish`、`dash`、`ksh`、`tcsh` 和 `pwsh`（检测到才展示）。
+- `workspace_info.shells` 返回可选 ID 与说明，`default_shell` 返回默认值。工具 schema 也只显示实际检测到的 ID，不允许任意可执行文件路径。
+- 两个 Shell 工具均可传 `shell="bash"` 或 `shell="pwsh"` 等参数，不传用默认值。示例：`shell_exec(command="Get-Location", request_id="pwd-01", shell="pwsh", timeout_s=30)`。同一个 request_id 的实际 Shell 不可改变。
+- 非交互执行，尽量禁用用户 profile/config；系统级启动配置可能仍会生效。PowerShell 使用编码参数保留引号，cmd 禁用 AutoRun。原生 Shell 仍有当前系统用户权限，不是 sandbox。OAuth 远程容器只展示自己的 Linux `sh`，不会展示宿主机 Shell；Demo 不提供任意 Shell。
 
 ### Shell 与 Job 的生命周期
 

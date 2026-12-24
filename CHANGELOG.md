@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9 (preview)
+
+- Detect known installed native shells at server startup on Windows/Linux/macOS. Report shell descriptions/default in workspace_info; both shell tools have a constrained selector.
+- Windows PowerShell, pwsh, cmd and Git for Windows Bash (not WSL aliases); POSIX sh/bash/zsh/fish/dash/ksh/tcsh and pwsh when available. Preserve default and per-job timeout behavior, and include effective shell in request idempotency.
+- PowerShell command encoding and cmd raw argument handling; keep Windows Job Object lifecycle. Remote OAuth/container mode only advertises sh; demo has none. Add mocked detection and real per-shell MCP smoke coverage.
+
 ## 0.2.8 (preview)
 
 - Windows Quickstart: existing executable discovery and version checks; installed Scoop → user-scoped WinGet → Chocolatey; bounded attempts and validated pinned-release fallback. Optional package-manager opt-out.

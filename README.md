@@ -47,10 +47,22 @@ Use its HTTPS address with the printed full MCP path. Treat the URL as a secret;
 | --- | --- | --- |
 | `--web-demo` | Random or configured capability path; generated fixture only | Fixed test job only |
 | `--demo` | Local bearer token; generated fixture only | Fixed test job only |
-| `--trusted-local-shell PATH` | Local bearer token; explicitly selected project | Native PowerShell on Windows, `/bin/sh` on Linux/macOS; **not sandboxed; never tunnel this mode** |
+| `--trusted-local-shell PATH` | Local bearer token; explicitly selected project | Detected native shells; defaults to PowerShell on Windows and `/bin/sh` on Linux/macOS; **not sandboxed; never tunnel this mode** |
 | `--remote-shell --workspace PATH` | External OAuth resource server, single owner, disposable checkout | Offline Linux container, workspace mounted read-only; file tools can edit/create workspace files |
 
 Start with `workspace_info` to check the profile, connector version, and shell. `workspace_files`, `search_text`, `read_file`, `workspace_diff` and `edit_file` support bounded project navigation and edits. Real-workspace profiles also expose `create_file` (no overwrite). `shell_exec(command, request_id, timeout_s, cwd, wait_ms)` starts a job and waits up to 5 seconds (default 1s), returning the job ID, first log page, status and exit code if finished. `shell_start` always returns the job ID immediately. `job_read(job_id, cursor, wait_ms)` returns incremental stdout/stderr, status and exit code; it optionally waits up to 5 seconds for completion. Continue from `next_cursor`, even after completion if `has_more` is true. `job_cancel` requests cancellation. A disconnected HTTP request does not stop an already started job. Commands have a configurable default timeout (120s) and maximum (900s native, 600s remote); set `--shell-default-timeout` and `--shell-max-timeout` at startup, or choose a lower per-command `timeout_s`. The remote watchdog permits up to 10 additional seconds for Docker startup/termination and cleanup may add a few seconds. Use a unique `request_id` per new job; reuse it for retries only. No interactive PTY or stdin yet.
+
+### Select an installed shell
+
+At startup the trusted-local profile discovers executable candidates and reports them in `workspace_info.shells` (IDs and descriptions); `workspace_info.default_shell` reports the default. No candidate is executed during discovery. The shell selector in both tools is limited to the discovered IDs, not an arbitrary executable path.
+
+- Windows: `pwsh`, `powershell`, `cmd`, and `git-bash` when installed. Git Bash is found via Git for Windows installation layouts rather than the Windows WSL `bash.exe` alias. Default preference is pwsh → Windows PowerShell → cmd → Git Bash.
+- Linux/macOS: `sh`, `bash`, `zsh`, `fish`, `dash`, `ksh`, `tcsh`, and `pwsh` when present. Default is `/bin/sh` where installed.
+- Remote OAuth/container mode only advertises its actual `sh`; demo exposes no shell tools.
+
+Example: `shell_exec(command="printf hello", request_id="hello-01", shell="bash", timeout_s=30)` or `shell_exec(command="Get-Location", request_id="cwd-01", shell="pwsh")`. Omit shell to preserve the default. Use the selected shell's command syntax. Switching the effective shell requires a new request ID; retrying with explicit default and identical arguments does not run twice.
+
+Shells are invoked non-interactively without login/user profile loading where supported; the native environment remains restricted to inherited essential variables (system-wide shell startup configuration may still apply). PowerShell uses encoded command arguments to preserve quoting; cmd disables AutoRun. This is not an OS sandbox and does not expose native shells through the public quickstart.
 
 The authenticated remote profile requires a stable public HTTPS resource URL, external OAuth provider and locally preloaded Docker image. See [REMOTE.md](REMOTE.md). It does not offer a native Windows or macOS remote shell. Never publish an unauthenticated real-workspace service or the trusted local shell profile.
 

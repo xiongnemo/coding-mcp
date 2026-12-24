@@ -45,6 +45,13 @@ def main():
         raise C.WinError(C.get_last_error())
     # The handle is not inherited. Leaving it open until worker exit also
     # kills background descendants when the primary command finishes.
+    if len(sys.argv) == 4 and sys.argv[1] == "--cmd":
+        # cmd.exe /S strips the outermost pair of quotes around the complete
+        # command. Pass a raw command line rather than list2cmdline(), which
+        # applies C-runtime backslash quoting incompatible with cmd grammar.
+        exe, command = sys.argv[2:]
+        line = f'"{exe}" /D /S /C "{command}"'
+        return subprocess.run(line, executable=exe, check=False).returncode
     return subprocess.run(sys.argv[1:], check=False).returncode
 
 

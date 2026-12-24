@@ -172,6 +172,9 @@ class Smoke(unittest.TestCase):
         self.assertEqual(set(tools), {"workspace_info", "read_file", "edit_file",
                                       "demo_test_start", "job_read", "job_cancel",
                                       "workspace_files", "search_text", "workspace_diff"})
+        info = c.call("workspace_info")
+        self.assertIsNone(info["default_shell"])
+        self.assertEqual(info["shells"], [])
         self.assertFalse(tools["edit_file"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["read_file"]["annotations"]["readOnlyHint"])
         with self.assertRaises(ValueError):
@@ -294,7 +297,7 @@ class Smoke(unittest.TestCase):
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
             c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "30")
-            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.8")
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.9")
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")
@@ -318,10 +321,23 @@ class Smoke(unittest.TestCase):
                 (root / "alias.txt").symlink_to(root / "测试.txt")
                 with self.assertRaises(ValueError):
                     c.call("read_file", path="alias.txt")
+            info = c.call("workspace_info")
+            names = {item["name"] for item in info["shells"]}
+            default = info["default_shell"]
+            self.assertIn(default, names)
+            self.assertTrue(all("description" in item and "executable" not in item for item in info["shells"]))
+            if os.name != "nt":
+                self.assertEqual(default, "sh")
             command = "Write-Output TEST" if os.name == "nt" else "printf 'TEST\\n'"
             first = c.call("shell_exec", command=command, request_id="native", wait_ms=5000)
             jid = first["job_id"]
-            self.assertEqual(c.call("shell_start", command=command, request_id="native")["job_id"], jid)
+            self.assertEqual(c.call("shell_start", command=command, request_id="native", shell=default)["job_id"], jid)
+            for other in sorted(names - {default}):
+                with self.assertRaises(ValueError):
+                    c.call("shell_start", command=command, request_id="native", shell=other)
+            for invalid in ("arbitrary.exe", "/bin/sh", "git-bash" if os.name != "nt" else "sh"):
+                with self.assertRaises(ValueError):
+                    c.call("shell_exec", command=command, request_id="bad-shell", shell=invalid)
             end, out = self.complete(c, jid)
             self.assertEqual(end["exit_code"], 0)
             self.assertIn("TEST", out)
@@ -357,6 +373,26 @@ class Smoke(unittest.TestCase):
             c.call("job_cancel", job_id=cancel["job_id"])
             end, _ = self.complete(c, cancel["job_id"])
             self.assertEqual(end["status"], "cancelled")
+            for name in sorted(names):
+                if name in {"pwsh", "powershell"}:
+                    quote_command = 'Write-Output "quoted value"; exit 0'
+                elif name == "cmd":
+                    quote_command = 'echo "quoted value" & exit /b 0'
+                else:
+                    quote_command = 'printf "%s\\n" "quoted value"'
+                started = c.call("shell_exec", command=quote_command, request_id="probe-" + name,
+                                 shell=name, wait_ms=1000)
+                end, output = self.complete(c, started["job_id"])
+                self.assertEqual(end["exit_code"], 0, (name, output))
+                self.assertIn("quoted value", output, name)
+            if "cmd" in names:
+                page = c.call("shell_exec", command='echo "OUT" & echo ERR 1>&2 & exit /b 7',
+                              request_id="cmd-streams", shell="cmd", wait_ms=0)
+                end, _ = self.complete(c, page["job_id"])
+                output = c.call("job_read", job_id=page["job_id"])
+                self.assertEqual(end["exit_code"], 7)
+                self.assertIn("OUT", "".join(e["text"] for e in output["entries"] if e["stream"] == "stdout"))
+                self.assertIn("ERR", "".join(e["text"] for e in output["entries"] if e["stream"] == "stderr"))
             self.stop(proc)  # release cwd before Windows temp cleanup
 
 
