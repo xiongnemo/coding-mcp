@@ -1,6 +1,6 @@
 # 原生 Coding Agent 工具对标
 
-更新：v2.5 已加入 [鉴权后的容器 shell 预览](REMOTE.md)。下表是 v2.4 工具对标基线；v2.5 的远程模式仍待真实 Docker 与两个网页客户端连测。
+更新：v2.9 已实现跨平台 Shell 探测/选择、后台/短等待执行、增量日志、超时及进程树清理；Windows、macOS、Linux CI 全部通过，Windows 真机四种 Shell 已验证。[鉴权后的容器 shell 预览](REMOTE.md) 仍待真实 OAuth/Docker 与两个普通网页 Chat 联调。下表为 v2.4 对标基线及后续方向。
 
 目标是让 ChatGPT 普通网页 Chat 和 Gemini 网页 Chat 直接调自己的本机工具；不把它们包在 Codex、Claude Code 或 Antigravity 里。对齐的是可完成的操作，而不是照搬工具名称。不同版本、客户端和权限会改变上游工具集；下表是按已公开文档整理的功能分类，不是对任何一家的完整工具清单。
 

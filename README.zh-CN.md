@@ -1,4 +1,4 @@
-# Coding MCP v2.7 Preview
+# Coding MCP v2.9 Preview
 
 这是根据原包 v1.2.0 的工具接口做的独立 Python 原型，不覆盖原 ZIP，也不复用原版自建 OAuth。目标客户端**只有 ChatGPT 网页普通 Chat 和 Gemini 网页 Chat**。Work、Codex、Gemini CLI、开发者检查器都不算网页 Chat 验收。
 
@@ -30,7 +30,7 @@ uv run --locked smoke.py
 
 uv 根据 `.python-version` 使用 Python 3.12，必要时下载 Python，并自动按 `uv.lock` 创建项目环境、安装依赖。不用手动创建或激活 venv，也不用运行 pip。维护依赖时用 `uv lock` 更新锁文件。
 
-服务默认监听 `127.0.0.1:8765`，协议是 Streamable HTTP。网页演示使用启动时打印的随机路径；仅本机令牌模式用固定的 `/mcp`。HTTP 测试发送真实 MCP 请求，包括握手、工具发现、文件读写、启动任务、独立客户端续读、取消和超时。已在 Linux 实跑；Windows 与 macOS 有 CI 矩阵，尚未实际跑完。若 Windows 主机策略阻止 Job Object 嵌套，shell worker 会拒绝启动命令，而不会回退到无法管理进程树的执行方式。
+服务默认监听 `127.0.0.1:8765`，协议是 Streamable HTTP。网页演示使用启动时打印的随机路径；仅本机令牌模式用固定的 `/mcp`。HTTP 测试发送真实 MCP 请求，包括握手、工具发现、文件读写、启动任务、独立客户端续读、取消和超时。Linux、Windows、macOS 三平台 GitHub Actions 已全部通过，且 Windows 真机验证 pwsh、Windows PowerShell、cmd、Git Bash 四种 Shell。此处只验证本机 MCP HTTP 及自动测试，不代表两款普通网页 Chat 已接通真实 Shell。若 Windows 主机策略阻止 Job Object 嵌套，shell worker 会拒绝启动命令，而不会回退到无法管理进程树的执行方式。
 
 ## 2. 两个网页 Chat 用的演示端点
 
@@ -110,7 +110,7 @@ uv run --locked server.py --trusted-local-shell /path/to/test-repo
 
 Job ID 与 HTTP 连接无关，服务进程重启后不恢复；日志保留最近 256 块，超出时标记 `output_gap`；任务元数据在有新请求时回收，最长保留约 30 分钟。重复使用同一个 `request_id` 不重复启动任务。普通命令目前无 PTY、无 stdin。Windows 使用 Job Object，POSIX 使用进程组，两者都不是权限隔离。
 
-上线前仍需：两款普通 Chat 实测、Windows/macOS 原生验收、OAuth 与每设备/工作区授权、OS 级隔离。不要把本原型当成可上线的远程 shell。
+上线前仍需：两款普通 Chat 的真实工作区端到端验收、OAuth 与每设备/工作区授权、OS 级隔离。Windows 真机及三平台 CI 的本机 Shell 测试已经通过，远程 OAuth/Docker 接入仍需真实验收。不要把本原型当成可上线的远程 shell。
 
 能力对标、发布边界和后续开发顺序见 [PARITY.md](PARITY.md)。
 

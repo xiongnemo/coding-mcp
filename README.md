@@ -68,7 +68,7 @@ The authenticated remote profile requires a stable public HTTPS resource URL, ex
 
 ## Tests and status
 
-The fixture and real local shell smoke tests send actual MCP HTTP requests; package-manager tests simulate Windows discovery and fallback without installing anything; the remote smoke tests exercise OAuth validation, metadata, tool contracts and job handling with a fake runner. `verify_docker.py` is an additional real-engine preflight. CI is configured for Linux, macOS and Windows. An end-to-end browser test means the ordinary chat client itself connects and calls the tools, not just a schema inspector. See [changelog](CHANGELOG.md) for the current preview changes.
+The fixture and real local shell smoke tests send actual MCP HTTP requests; package-manager tests simulate Windows discovery and fallback without installing anything; the remote smoke tests exercise OAuth validation, metadata, tool contracts and job handling with a fake runner. `verify_docker.py` is an additional real-engine preflight. The v2.9 automated CI matrix is green on Linux, macOS and Windows. Windows native Shell execution was additionally verified on a user-owned workstation for pwsh, Windows PowerShell, CMD and Git Bash. Real OAuth/Docker and both ordinary web-chat clients still require end-to-end remote validation. An end-to-end browser test means the ordinary chat client itself connects and calls the tools, not just a schema inspector. See [changelog](CHANGELOG.md) for the current preview changes.
 
 ## License
 
