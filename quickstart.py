@@ -217,6 +217,13 @@ def main():
     parser.add_argument("--url-file", type=Path, help="optional new private file for full URL (no overwrite)")
     parser.add_argument("--check-only", action="store_true", help="local smoke test only; never start a tunnel")
     args = parser.parse_args()
+
+    def request_stop(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, request_stop)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, request_stop)
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
     if args.check_only and args.tunnel != "none":
@@ -272,7 +279,8 @@ def main():
         except KeyboardInterrupt:
             print("Stopping quickstart...", flush=True)
         except (OSError, RuntimeError, ValueError, httpx.HTTPError) as exc:
-            print(f"Quickstart failed ({type(exc).__name__}); inspect {run}", file=sys.stderr)
+            detail = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+            print(f"Quickstart failed: {detail}; inspect {run}", file=sys.stderr)
             raise SystemExit(1) from None
         finally:
             try:
