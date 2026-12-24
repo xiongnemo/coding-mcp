@@ -132,7 +132,9 @@ class Jobs:
             if os.name == "nt":
                 from pathlib import Path
                 helper = str(Path(__file__).with_name("win_job.py").resolve())
-                command = [sys.executable, "-I", helper, *argv]
+                # Run the stdlib-only helper via the actual interpreter, not
+                # a Windows venv redirector whose PID is not the Job owner.
+                command = [getattr(sys, "_base_executable", sys.executable), "-I", helper, *argv]
             else:
                 command = argv
             proc = subprocess.Popen(

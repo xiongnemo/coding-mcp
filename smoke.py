@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -66,7 +67,7 @@ class Smoke(unittest.TestCase):
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         capture_dir = TemporaryDirectory(prefix="coding-mcp-smoke-")
-        self.addCleanup(capture_dir.cleanup)
+        self.addCleanup(self.cleanup_capture, capture_dir)
         capture = Path(capture_dir.name) / "startup.txt"
         env = {**os.environ, "CODING_MCP_TOKEN": TOKEN}
         env.pop("CODING_MCP_WEB_KEY", None)
@@ -77,6 +78,7 @@ class Smoke(unittest.TestCase):
                 [sys.executable, str(HERE / "server.py"), "--port", str(port), *args],
                 env=env,
                 stdout=log, stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
         self.addCleanup(self.stop, p)
         if web_key:
@@ -104,14 +106,40 @@ class Smoke(unittest.TestCase):
         return c, port, p
 
     @staticmethod
-    def stop(p):
-        if p.poll() is None:
-            p.terminate()
+    def cleanup_capture(directory):
+        # Windows may release inherited output handles shortly after the
+        # launcher returns. Retry only the test-owned temporary directory.
+        for attempt in range(30):
             try:
-                p.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+                directory.cleanup()
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == 29:
+                    raise
+                time.sleep(0.1)
+
+    @staticmethod
+    def stop(p):
+        if p.poll() is not None:
+            return
+        if os.name == "nt":
+            try:
+                p.send_signal(signal.CTRL_BREAK_EVENT)
+                p.wait(timeout=5)
+                return
+            except (OSError, subprocess.TimeoutExpired):
+                # Only our test-owned process tree, never another server.
+                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               check=False, timeout=5)
+                p.wait(timeout=5)
+                return
+        p.terminate()
+        try:
+            p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
 
     def complete(self, c, jid, cursor=0):
         chunks = []
@@ -257,19 +285,19 @@ class Smoke(unittest.TestCase):
     def test_trusted_native_shell(self):
         with TemporaryDirectory(prefix="native-é-") as d:
             root = Path(d)
-            (root / "测试.txt").write_text("before\n", encoding="utf-8")
+            (root / "测试.txt").write_bytes(b"before\r\n" if os.name == "nt" else b"before\n")
             (root / ".env").write_text("NATIVE_SCAN_SENTINEL=yes", encoding="utf-8")
             (root / "long.txt").write_bytes(b"x" * 65537)
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
             c, _, proc = self.launch("--trusted-local-shell", d)
             self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.6")
-            self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\n")
+            self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")
             self.assertFalse(c.call("workspace_diff", path="测试.txt")["tracked"])
             c.call("edit_file", path="测试.txt", old_text="before", new_text="after")
-            self.assertEqual((root / "测试.txt").read_text(encoding="utf-8"), "after\n")
+            self.assertEqual((root / "测试.txt").read_bytes(), b"after\r\n" if os.name == "nt" else b"after\n")
             self.assertIn("+after", c.call("workspace_diff", path="测试.txt")["diff"])
             created = c.call("create_file", path="new.py", text="print('hello')\n")
             self.assertTrue(created["updated"])
