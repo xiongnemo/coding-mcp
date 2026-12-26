@@ -2,7 +2,7 @@
 
 A cross-platform workspace connector for ordinary **ChatGPT Web Chat** and **Gemini Web Chat**. It is an independent Python MCP implementation, not a bridge to Codex or another coding agent. This is a **preview**: remote OAuth and real Docker execution need end-to-end validation on each client.
 
-[中文部署与验收指南](README.zh-CN.md) · [Remote shell setup](REMOTE.md) · [Tool parity and roadmap](PARITY.md) · [Security](SECURITY.md)
+[中文部署与验收指南](README.zh-CN.md) · [Remote shell setup](REMOTE.md) · [Trusted-local SSH profiles](SSH.md) · [Tool parity and roadmap](PARITY.md) · [Security](SECURITY.md)
 
 ## One-command install + temporary HTTPS tunnel (demo)
 
@@ -64,11 +64,15 @@ Example: `shell_exec(command="printf hello", request_id="hello-01", shell="bash"
 
 Shells are invoked non-interactively without login/user profile loading where supported; the native environment remains restricted to inherited essential variables, including normal Windows user/system directory paths (not credentials or PSModulePath) (system-wide shell startup configuration may still apply). PowerShell uses encoded command arguments to preserve quoting; cmd disables AutoRun. This is not an OS sandbox and does not expose native shells through the public quickstart.
 
+### Optional trusted-local SSH host profiles
+
+Define named POSIX SSH host/workspace profiles using an owner-controlled JSON file outside the project, then append `--ssh-profiles PATH` to `--trusted-local-shell WORKSPACE`. The server uses the workstation’s already configured system OpenSSH client and keys, with strict pre-existing host-key verification, batch public-key authentication, no agent/port forwarding, and separately named SSH tools. Discover profiles with `ssh_profiles`, execute with `ssh_exec` or `ssh_start`, and read/cancel through the same jobs API. Remote commands run with the SSH account’s authority; the starting workspace is **not** a sandbox. Do not tunnel this mode. Demo and OAuth/Docker modes never expose the SSH tools. See [SSH.md](SSH.md) for setup, deadlines, cancellation limitations, and tests.
+
 The authenticated remote profile requires a stable public HTTPS resource URL, external OAuth provider and locally preloaded Docker image. See [REMOTE.md](REMOTE.md). It does not offer a native Windows or macOS remote shell. Never publish an unauthenticated real-workspace service or the trusted local shell profile.
 
 ## Tests and status
 
-The fixture and real local shell smoke tests send actual MCP HTTP requests; package-manager tests simulate Windows discovery and fallback without installing anything; the remote smoke tests exercise OAuth validation, metadata, tool contracts and job handling with a fake runner. `verify_docker.py` is an additional real-engine preflight. The v2.9 automated CI matrix is green on Linux, macOS and Windows. Windows native Shell execution was additionally verified on a user-owned workstation for pwsh, Windows PowerShell, CMD and Git Bash. Real OAuth/Docker and both ordinary web-chat clients still require end-to-end remote validation. An end-to-end browser test means the ordinary chat client itself connects and calls the tools, not just a schema inspector. See [changelog](CHANGELOG.md) for the current preview changes.
+The fixture and real local shell smoke tests send actual MCP HTTP requests; package-manager tests simulate Windows discovery and fallback without installing anything; SSH smoke tests use the actual loopback MCP and a synthetic OpenSSH process, not a real external host; the remote smoke tests exercise OAuth validation, metadata, tool contracts and job handling with a fake runner. `verify_docker.py` is an additional real-engine preflight. The v2.9 automated CI matrix is green on Linux, macOS and Windows. Windows native Shell execution was additionally verified on a user-owned workstation for pwsh, Windows PowerShell, CMD and Git Bash. Real OAuth/Docker and both ordinary web-chat clients still require end-to-end remote validation. An end-to-end browser test means the ordinary chat client itself connects and calls the tools, not just a schema inspector. See [changelog](CHANGELOG.md) for the current preview changes.
 
 ## License
 

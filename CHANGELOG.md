@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11 (preview)
+
+- Opt-in, named SSH host/workspace profiles for bearer-token loopback trusted native mode only. Reuse the system OpenSSH configuration and unattended public-key authentication with strict host-key checks and disabled forwarding.
+- Expose `ssh_profiles`, `ssh_exec` and `ssh_start` with constrained profile selectors and shared job logs, request-ID deduplication, timeout and cancellation. POSIX targets must support `timeout -k`; cancellation closes the local SSH session and is not a remote process-tree guarantee. Do not tunnel trusted-local mode or treat remote workdir as a sandbox.
+- Cross-platform synthetic SSH HTTP fixtures, mode isolation and proxy header checks; no real target or keys accessed. Live SSH/remote web-client integration still requires validation.
+
 ## 0.2.10 (preview)
 
 - Detect Scoop-installed Nemosh (stable or nightly) and BusyBox ash on Windows, including custom Scoop roots; resolve known shim targets to direct binaries and preserve shell selection/timeout/cancellation semantics.

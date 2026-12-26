@@ -62,7 +62,7 @@ class Client:
 
 
 class Smoke(unittest.TestCase):
-    def launch(self, *args, web_key=None):
+    def launch(self, *args, web_key=None, entrypoint=HERE / "server.py", entry_args=()):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
@@ -75,7 +75,7 @@ class Smoke(unittest.TestCase):
             env["CODING_MCP_WEB_KEY"] = web_key
         with capture.open("wb") as log:
             p = subprocess.Popen(
-                [sys.executable, str(HERE / "server.py"), "--port", str(port), *args],
+                [sys.executable, str(entrypoint), *entry_args, "--port", str(port), *args],
                 env=env,
                 stdout=log, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
@@ -175,6 +175,8 @@ class Smoke(unittest.TestCase):
                                       "workspace_files", "search_text", "workspace_diff"})
         info = c.call("workspace_info")
         self.assertIsNone(info["default_shell"])
+        self.assertFalse(info["ssh_enabled"])
+        self.assertEqual(info["ssh_profile_count"], 0)
         self.assertEqual(info["shells"], [])
         self.assertFalse(tools["edit_file"]["annotations"]["readOnlyHint"])
         self.assertTrue(tools["read_file"]["annotations"]["readOnlyHint"])
@@ -298,7 +300,9 @@ class Smoke(unittest.TestCase):
             if os.name != "nt":
                 (root / "outside.txt").symlink_to(Path(d).parent / "not-in-workspace")
             c, _, proc = self.launch("--trusted-local-shell", d, "--shell-default-timeout", "20", "--shell-max-timeout", "90")
-            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.10")
+            self.assertEqual(c.call("workspace_info")["connector_version"], "0.2.11")
+            self.assertFalse(c.call("workspace_info")["ssh_enabled"])
+            self.assertFalse({"ssh_profiles", "ssh_exec", "ssh_start"} & {t["name"] for t in c.rpc("tools/list")["tools"]})
             self.assertEqual(c.call("read_file", path="测试.txt")["text"], "before\r\n" if os.name == "nt" else "before\n")
             self.assertEqual(set(c.call("workspace_files")["files"]), {"测试.txt", "long.txt"})
             self.assertEqual(c.call("search_text", query="before")["matches"][0]["path"], "测试.txt")

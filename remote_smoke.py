@@ -101,9 +101,11 @@ class RemoteTests(unittest.IsolatedAsyncioTestCase):
                     catalog = {tool["name"]: tool for tool in (await rpc("tools/list"))["tools"]}
                     self.assertIn("shell_start", catalog)
                     self.assertIn("shell_exec", catalog)
+                    self.assertFalse({"ssh_profiles", "ssh_exec", "ssh_start"} & set(catalog))
                     result = await call("workspace_info")
                     info = result.get("structuredContent") or json.loads(result["content"][0]["text"])
                     self.assertEqual(info["default_shell"], "sh")
+                    self.assertFalse(info["ssh_enabled"])
                     self.assertEqual([s["name"] for s in info["shells"]], ["sh"])
                     self.assertTrue((await call("shell_exec", command="printf TEST", request_id="host-shell",
                                                 cwd="tests", shell="pwsh"))["isError"])

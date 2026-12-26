@@ -1,4 +1,4 @@
-# Coding MCP v2.9 Preview
+# Coding MCP 0.2.11 Preview
 
 这是根据原包 v1.2.0 的工具接口做的独立 Python 原型，不覆盖原 ZIP，也不复用原版自建 OAuth。目标客户端**只有 ChatGPT 网页普通 Chat 和 Gemini 网页 Chat**。Work、Codex、Gemini CLI、开发者检查器都不算网页 Chat 验收。
 
@@ -120,6 +120,20 @@ Job ID 与 HTTP 连接无关，服务进程重启后不恢复；日志保留最�
 - `workspace_info.shells` 返回可选 ID 与说明，`default_shell` 返回默认值。工具 schema 也只显示实际检测到的 ID，不允许任意可执行文件路径。
 - 两个 Shell 工具均可传 `shell="bash"`、`shell="pwsh"`、`shell="nemosh"` 或 `shell="ash"` 等参数，不传用默认值。示例：`shell_exec(command="Get-Location", request_id="pwd-01", shell="pwsh", timeout_s=30)`。同一个 request_id 的实际 Shell 不可改变。
 - 非交互执行，尽量禁用用户 profile/config；系统级启动配置可能仍会生效。PowerShell 使用编码参数保留引号，cmd 禁用 AutoRun。本机 Windows 子进程保留系统及用户目录、TEMP 等正常路径变量，避免 PowerShell 5.1 初始化失败；仍不透传令牌或 PSModulePath。原生 Shell 仍有当前系统用户权限，不是 sandbox。OAuth 远程容器只展示自己的 Linux `sh`，不会展示宿主机 Shell；Demo 不提供任意 Shell。
+
+### 本机 SSH 主机配置（可选）
+
+0.2.11 预览新增 `--ssh-profiles JSON`，**仅可用于带本机 bearer token 的 `--trusted-local-shell`**。配置文件必须由用户自行创建、放在本机项目目录之外（不要提交密钥或实际配置），例如：
+
+```json
+{
+  "lab-nas": {"host": "my-ssh-alias", "workspace": "/volume1/projects"}
+}
+```
+
+`host` 对应既有 OpenSSH Host alias；服务不接收密钥、密码、任意主机地址或 SSH 参数。先确保用户已在本机配置好对应的公钥登录和可信主机指纹。目标必须可从本机直连，预览版禁用 ProxyCommand 与 ProxyJump，以免继承不受当前进程约束的跳板机鉴权策略。服务不会自动首次接入，也不关闭 host-key 校验。以本机工作区启动的命令追加 `--ssh-profiles <文件绝对路径>` 即可。调用 `workspace_info`、`ssh_profiles` 发现配置，再以 `ssh_exec(profile="lab-nas", command="pwd", request_id="ssh-01")` 开始，或用 `ssh_start` 后台运行。旧的文件工具与本机 Shell 仍只作用于本机项目；SSH 命令则在配置的远端 POSIX 主机运行，可选相对 cwd，并复用 `job_read/job_cancel`、超时和 request ID 去重。
+
+远端需要 POSIX `/bin/sh` 和兼容 GNU/BusyBox 的 `timeout -k`；默认超时 120 秒，连接和清理允许额外最多 10 秒。取消仅终止本机 SSH 会话，普通前台命令受远端超时包裹，独立守护进程或逃逸子进程未必终止。**远端工作目录不是权限沙箱，SSH 账户能做什么命令就能做什么。必须用专用最小权限账户；本机模式禁止公网隧道或转发（即使有 bearer token）。** Demo、网页 quickstart 和 OAuth Docker 均不会启用 SSH。三平台测试采用模拟 OpenSSH 客户端，不访问任何真实 NAS；真实主机未验收。详见 [SSH.md](SSH.md)。
 
 ### Shell 与 Job 的生命周期
 

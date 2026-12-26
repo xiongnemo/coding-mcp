@@ -123,7 +123,7 @@ class Jobs:
         self.jobs = {}
         self.requests = {}
 
-    def start(self, argv, cwd, key, timeout, identity=None, cleanup=None, deadline_exit_124=False, requested_timeout=None):
+    def start(self, argv, cwd, key, timeout, identity=None, cleanup=None, deadline_exit_124=False, requested_timeout=None, child_env=None):
         digest = hashlib.sha256(json.dumps([identity if identity is not None else argv, str(cwd), timeout]).encode()).hexdigest()
         with self.lock:
             for jid, job in list(self.jobs.items()):
@@ -146,7 +146,7 @@ class Jobs:
             else:
                 command = argv
             proc = subprocess.Popen(
-                command, cwd=cwd, env=self.env, stdin=subprocess.DEVNULL,
+                command, cwd=cwd, env=self.env if child_env is None else child_env, stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
                 start_new_session=os.name != "nt",
             )
