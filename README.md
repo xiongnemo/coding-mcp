@@ -5,7 +5,7 @@
 An independent, cross-platform [Model Context Protocol](https://modelcontextprotocol.io/) server for ordinary ChatGPT and Gemini web chat, without going through Codex or another coding agent.
 
 [![Preview](https://img.shields.io/badge/version-0.2.11%20preview-blue)](CHANGELOG.md)
-[![CI](https://img.shields.io/badge/CI-Windows%20%7C%20macOS%20%7C%20Linux-brightgreen)](https://github.com/xiongnemo/coding-mcp/actions/runs/51922522465)
+[![CI](https://github.com/xiongnemo/coding-mcp/actions/workflows/smoke.yml/badge.svg?branch=master)](https://github.com/xiongnemo/coding-mcp/actions/workflows/smoke.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 [中文文档](README.zh-CN.md) · [Setup guide](GUIDE.md) · [Changelog](CHANGELOG.md)
